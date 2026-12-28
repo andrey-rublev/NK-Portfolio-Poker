@@ -61,3 +61,6 @@ export function needsScrollShim(): boolean {
 
 /** How far the page must scroll before the browser has actually retracted. */
 export const SHIM_COLLAPSE_PX = 24
+
+/** The right verb for hints: phones and tablets tap, everything else clicks. */
+export const tapOrClick = () => (window.matchMedia?.('(hover: none)').matches ? 'Tap' : 'Click')

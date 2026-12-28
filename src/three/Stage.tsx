@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Canvas } from '@react-three/fiber'
 import * as THREE from 'three'
 import { Scene, type SceneProps } from './Scene'
-import { CAMERA_HOME } from './layout'
+import { FOV, OPENING } from './view'
 
 /**
  * The 3D table, loaded as its own chunk (see App). Frames are drawn only when
@@ -16,7 +16,7 @@ import { CAMERA_HOME } from './layout'
  * full density (up to 3x), since its text is the whole point and a still frame
  * costs one render.
  */
-export default function Stage(scene: SceneProps) {
+export default function Stage({ onDrawn, ...scene }: SceneProps & { onDrawn: () => void }) {
   const nativeDpr = window.devicePixelRatio || 1
   const { focusedKey } = scene
   // Sharpen only after the card has landed: resizing the drawing buffer
@@ -27,6 +27,9 @@ export default function Stage(scene: SceneProps) {
     const t = window.setTimeout(() => setSettledKey(focusedKey), 900)
     return () => window.clearTimeout(t)
   }, [focusedKey])
+  // The table fades in once its first frame is drawn, rather than popping up
+  // behind the welcome card whenever it finishes loading.
+  const [drawn, setDrawn] = useState(false)
   const reading = focusedKey !== null && settledKey === focusedKey
 
   return (
@@ -37,7 +40,16 @@ export default function Stage(scene: SceneProps) {
       // Neutral tone mapping keeps the felt green, card red and paper cream
       // true to their colours; the default (ACES) shifts saturated hues.
       gl={{ antialias: true, toneMapping: THREE.NeutralToneMapping }}
-      camera={{ position: CAMERA_HOME, fov: 40, near: 0.1, far: 100 }}
+      onCreated={() =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            setDrawn(true)
+            onDrawn()
+          }),
+        )
+      }
+      style={{ opacity: drawn ? 1 : 0, transition: 'opacity 0.7s ease' }}
+      camera={{ position: OPENING.toArray(), fov: FOV, near: 0.1, far: 100 }}
     >
       <Scene {...scene} />
     </Canvas>

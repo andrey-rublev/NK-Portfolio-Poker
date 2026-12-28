@@ -10,7 +10,7 @@ const onEstimathon = /^\/estimathon\/?$/.test(path)
 
 export default function Root() {
   return onEstimathon ? (
-    <Suspense fallback={null}>
+    <Suspense fallback={<div style={{ position: 'fixed', inset: 0, background: '#e6ecf2' }} />}>
       <EstimathonPage />
     </Suspense>
   ) : (

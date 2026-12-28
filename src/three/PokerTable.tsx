@@ -1,8 +1,8 @@
-import { useMemo } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { RAIL, TABLE } from './layout'
-import { createFeltTexture } from './feltTexture'
-import { getLeatherTexture, getWoodTexture } from './tableTextures'
+import { feltTexture, leatherTextures, walnutTexture } from './textures'
 
 /** A closed 3D curve tracing the table's ellipse in the XZ plane. */
 class EllipseCurve3D extends THREE.Curve<THREE.Vector3> {
@@ -102,7 +102,7 @@ function makeRoundedRailGeometry(
       const b = i2 * P + j
       const cc = i2 * P + j2
       const d = i * P + j2
-      indices.push(a, b, d, b, cc, d)
+      indices.push(a, d, b, b, d, cc)
     }
   }
   const g = new THREE.BufferGeometry()
@@ -156,99 +156,187 @@ function makeEllipseBand(
   return g
 }
 
-export function PokerTable() {
-  const felt = useMemo(() => createFeltTexture(), [])
-  const railGeometry = useMemo(
-    () => makeRoundedRailGeometry(RAIL.rx, RAIL.rz, RAIL.y, RAIL.halfW, RAIL.halfH, RAIL.corner, 200, 5),
-    [],
-  )
+const BRASS = { color: '#d6ab5a', metalness: 0.9, roughness: 0.26 }
 
-  const trimGeometry = useMemo(() => {
-    const curve = new EllipseCurve3D(
-      TABLE.rx - 0.5,
-      TABLE.rz - 0.5,
-      TABLE.topY + 0.012,
-    )
-    return new THREE.TubeGeometry(curve, 200, 0.018, 12, true)
+/** Angles round the rail (degrees) where its cup holders sit: between the players. */
+const CUPS = [116, 64, 179, 1, 252, 288]
+/** What stands in some of them: the drink's colour, how full it is, and whether it has ice. */
+const DRINKS: { cup: number; color: string; fill: number; ice: boolean }[] = [
+  { cup: 0, color: '#b5561a', fill: 0.42, ice: true },
+  { cup: 1, color: '#7a1522', fill: 0.62, ice: false },
+  { cup: 3, color: '#cfe6ea', fill: 0.7, ice: true },
+  { cup: 4, color: '#c98a24', fill: 0.55, ice: true },
+]
+const RAIL_TOP = RAIL.y + RAIL.halfH
+const CUP_R = 0.21
+
+function cupSpot(deg: number): [number, number] {
+  const a = (deg * Math.PI) / 180
+  return [RAIL.rx * Math.cos(a), -RAIL.rz * Math.sin(a)]
+}
+
+/** A flanged brass ring with a dark well inside it. */
+function CupHolders() {
+  const ring = useRef<THREE.InstancedMesh>(null)
+  const well = useRef<THREE.InstancedMesh>(null)
+  const flange = useMemo(() => {
+    const profile = [[0.86, -0.01], [0.86, 0.006], [0.92, 0.016], [1.12, 0.014], [1.2, 0.004], [1.2, -0.02]]
+    return new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r * CUP_R, y)).reverse(), 40)
   }, [])
-
-  // Lacquered wood racetrack from the gold trim out to under the rail.
-  const racetrackGeometry = useMemo(
-    () => makeEllipseBand(TABLE.rx - 0.5, TABLE.rz - 0.5, TABLE.rx - 0.2, TABLE.rz - 0.2, TABLE.topY + 0.006, 256, 2.4),
-    [],
+  useLayoutEffect(() => {
+    const m = new THREE.Matrix4()
+    CUPS.forEach((deg, i) => {
+      const [x, z] = cupSpot(deg)
+      ring.current?.setMatrixAt(i, m.makeTranslation(x, RAIL_TOP + 0.002, z))
+      well.current?.setMatrixAt(i, m.makeTranslation(x, RAIL_TOP + 0.003, z))
+    })
+    for (const r of [ring, well]) {
+      if (!r.current) continue
+      r.current.instanceMatrix.needsUpdate = true
+      r.current.computeBoundingSphere()
+    }
+  }, [])
+  return (
+    <>
+      <instancedMesh ref={ring} args={[flange, undefined, CUPS.length]} receiveShadow>
+        <meshStandardMaterial {...BRASS} side={THREE.DoubleSide} />
+      </instancedMesh>
+      <instancedMesh ref={well} args={[undefined, undefined, CUPS.length]}>
+        <cylinderGeometry args={[CUP_R * 0.88, CUP_R * 0.88, 0.004, 32]} />
+        <meshStandardMaterial color="#0c0806" roughness={0.6} />
+      </instancedMesh>
+    </>
   )
-  const wood = useMemo(() => getWoodTexture(), [])
-  const skirtWood = useMemo(() => {
+}
+
+/** Tumblers in the cup holders, sunk halfway into the rail. */
+function Drinks() {
+  const glass = useMemo(() => {
+    const p = [[0.0, 0], [0.13, 0], [0.142, 0.02], [0.158, 0.36], [0.15, 0.36], [0.135, 0.05], [0, 0.045]]
+    return new THREE.LatheGeometry(p.map(([r, y]) => new THREE.Vector2(r, y)), 36)
+  }, [])
+  return DRINKS.map(({ cup, color, fill, ice }) => {
+    const [x, z] = cupSpot(CUPS[cup])
+    const h = 0.3 * fill
+    return (
+      <group key={cup} position={[x, RAIL_TOP - 0.02, z]}>
+        <mesh position-y={0.05 + h / 2}>
+          <cylinderGeometry args={[0.137 + fill * 0.012, 0.133, h, 32]} />
+          <meshStandardMaterial color={color} roughness={0.08} transparent opacity={0.86} emissive={color} emissiveIntensity={0.18} />
+        </mesh>
+        {ice &&
+          [0, 1].map((i) => (
+            <mesh key={i} position={[i ? 0.045 : -0.04, 0.05 + h - 0.012, i ? 0.03 : -0.025]} rotation={[0.3 + i, 0.7 * i + 0.3, 0.25]}>
+              <boxGeometry args={[0.085, 0.085, 0.085]} />
+              <meshStandardMaterial color="#eef7fa" roughness={0.1} transparent opacity={0.6} />
+            </mesh>
+          ))}
+        <mesh geometry={glass} renderOrder={1}>
+          <meshStandardMaterial color="#ffffff" roughness={0.04} transparent opacity={0.2} depthWrite={false} side={THREE.DoubleSide} envMapIntensity={2.5} />
+        </mesh>
+      </group>
+    )
+  })
+}
+
+/** Height of the lamp's rim: above the top of the picture once play starts, or on a tall screen above the slot machines. */
+const LAMP_Y = { wide: 7.6, tall: 12.5 }
+
+/**
+ * The lamp over the table. It is seen in the opening shot, and at the top of a
+ * tall screen; from the playing camera on a wide one it is just out of view.
+ */
+function Lamp() {
+  const shade = useMemo(() => {
+    const p = [[1, 0], [1, 0.1], [0.93, 0.16], [0.62, 0.72], [0.4, 0.92], [0.2, 0.98], [0.2, 1.1], [0, 1.1]]
+    return new THREE.LatheGeometry(p.map(([r, y]) => new THREE.Vector2(r, y)), 72)
+  }, [])
+  const wide = useThree((s) => s.size.width > s.size.height)
+  return (
+    <group position={[0, wide ? LAMP_Y.wide : LAMP_Y.tall, 0]}>
+      <mesh geometry={shade} scale={[2.7, 1, 1.5]}>
+        <meshStandardMaterial color="#123c2e" roughness={0.32} side={THREE.DoubleSide} />
+      </mesh>
+      <mesh geometry={useMemo(() => new THREE.TubeGeometry(new EllipseCurve3D(2.7, 1.5, 0.02), 96, 0.05, 8, true), [])}>
+        <meshStandardMaterial {...BRASS} />
+      </mesh>
+      <mesh rotation-x={Math.PI / 2} position-y={0.06} scale={[2.55, 1.38, 1]}>
+        <circleGeometry args={[1, 48]} />
+        <meshBasicMaterial color="#fff0cf" />
+      </mesh>
+      {[-1, 1].map((s) => (
+        <mesh key={s} position={[s * 0.4, 5, 0]}>
+          <cylinderGeometry args={[0.025, 0.025, 8, 8]} />
+          <meshStandardMaterial {...BRASS} />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
+export function PokerTable() {
+  const felt = useMemo(() => feltTexture(), [])
+  const leather = useMemo(() => leatherTextures(), [])
+  const wood = useMemo(() => walnutTexture(), [])
+  const apronWood = useMemo(() => {
     const t = wood.clone()
-    t.repeat.set(10, 1)
+    t.repeat.set(9, 1)
     return t
   }, [wood])
-  const leather = useMemo(() => getLeatherTexture(), [])
 
-  // White betting line — chips pushed across it are "in the pot".
-  const bettingLineGeometry = useMemo(() => {
-    const curve = new EllipseCurve3D(
-      TABLE.rx * 0.46,
-      TABLE.rz * 0.46,
-      TABLE.topY + 0.013,
-    )
-    return new THREE.TubeGeometry(curve, 200, 0.02, 10, true)
+  // A fuller, softer cushion than a plain rounded box.
+  const rail = useMemo(() => makeRoundedRailGeometry(RAIL.rx, RAIL.rz, RAIL.y, RAIL.halfW, RAIL.halfH, 0.2, 220, 8), [])
+  const racetrack = useMemo(
+    () => makeEllipseBand(TABLE.rx - 0.52, TABLE.rz - 0.52, TABLE.rx - 0.2, TABLE.rz - 0.2, TABLE.topY + 0.006, 256, 2.4),
+    [],
+  )
+  // Brass: an inlay where the felt ends, a line under the rail, and two on the apron.
+  const tube = (rx: number, rz: number, y: number, r: number) => new THREE.TubeGeometry(new EllipseCurve3D(rx, rz, y), 200, r, 10, true)
+  const inlays = useMemo(
+    () => [
+      tube(TABLE.rx - 0.52, TABLE.rz - 0.52, TABLE.topY + 0.012, 0.022),
+      tube(RAIL.rx + 0.2, RAIL.rz + 0.2, RAIL.y - RAIL.halfH - 0.01, 0.045),
+      tube(TABLE.rx * 0.925 + 0.02, TABLE.rz * 0.925 + 0.02, TABLE.topY - TABLE.skirt - 0.05, 0.04),
+    ],
+    [],
+  )
+  const pedestal = useMemo(() => {
+    const p = [[2.5, -3.7], [2.5, -3.58], [2.38, -3.5], [2.1, -3.42], [1.5, -3.2], [1.12, -2.8], [1.0, -2.3], [1.06, -1.8], [1.4, -1.3], [2.2, -1.0], [2.6, -0.92]]
+    return new THREE.LatheGeometry(new THREE.SplineCurve(p.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(60), 64)
   }, [])
 
   return (
     <group>
-      {/* Felt playing surface */}
-      <mesh
-        rotation-x={-Math.PI / 2}
-        scale={[TABLE.rx, TABLE.rz, 1]}
-        position-y={TABLE.topY}
-        receiveShadow
-      >
+      <mesh rotation-x={-Math.PI / 2} scale={[TABLE.rx, TABLE.rz, 1]} position-y={TABLE.topY} receiveShadow>
         <circleGeometry args={[1, 96]} />
-        <meshStandardMaterial map={felt} roughness={0.95} metalness={0.02} />
+        <meshStandardMaterial map={felt} roughness={0.96} />
       </mesh>
 
-      {/* Wooden racetrack between the felt and the rail */}
-      <mesh geometry={racetrackGeometry} receiveShadow>
-        <meshPhysicalMaterial map={wood} roughness={0.42} clearcoat={0.65} clearcoatRoughness={0.22} />
+      {/* Lacquered walnut between the felt and the rail */}
+      <mesh geometry={racetrack} receiveShadow>
+        <meshPhysicalMaterial map={wood} roughness={0.4} clearcoat={0.9} clearcoatRoughness={0.12} />
       </mesh>
+      {inlays.map((g) => (
+        <mesh key={g.uuid} geometry={g}>
+          <meshStandardMaterial {...BRASS} />
+        </mesh>
+      ))}
 
-      {/* Gold accent ring where the felt meets the racetrack */}
-      <mesh geometry={trimGeometry}>
-        <meshStandardMaterial
-          color="#e9c877"
-          emissive="#3a2c10"
-          roughness={0.5}
-          metalness={0.4}
-        />
-      </mesh>
-
-      {/* White betting line */}
-      <mesh geometry={bettingLineGeometry}>
-        <meshStandardMaterial color="#f3efe6" emissive="#2a2a26" roughness={0.6} />
-      </mesh>
-
-      {/* Wooden skirt below the felt (top dropped below the felt to avoid z-fighting) */}
-      <mesh
-        position-y={TABLE.topY - TABLE.skirt / 2 - 0.05}
-        scale={[TABLE.rx, 1, TABLE.rz]}
-        castShadow
-        receiveShadow
-      >
+      {/* The apron below the felt (its top dropped to avoid z-fighting) */}
+      <mesh position-y={TABLE.topY - TABLE.skirt / 2 - 0.05} scale={[TABLE.rx, 1, TABLE.rz]} castShadow receiveShadow>
         <cylinderGeometry args={[1, 0.92, TABLE.skirt, 96]} />
-        <meshStandardMaterial map={skirtWood} color="#8a6a58" roughness={0.5} />
+        <meshPhysicalMaterial map={apronWood} color="#a98672" roughness={0.42} clearcoat={0.6} clearcoatRoughness={0.25} />
       </mesh>
 
-      {/* Padded leather rail — rounded-rectangle cross-section, stitched
-          along its top. */}
-      <mesh geometry={railGeometry} castShadow receiveShadow>
-        <meshStandardMaterial map={leather} roughness={0.58} side={THREE.DoubleSide} />
+      <mesh geometry={rail} castShadow receiveShadow>
+        <meshStandardMaterial map={leather.map} bumpMap={leather.bump} bumpScale={0.45} roughness={0.5} />
       </mesh>
+      <Lamp />
+      <CupHolders />
+      <Drinks />
 
-      {/* Pedestal base */}
-      <mesh position-y={TABLE.topY - TABLE.skirt - 1.4} castShadow>
-        <cylinderGeometry args={[1.6, 2.2, 2.8, 48]} />
-        <meshStandardMaterial color="#241309" roughness={0.7} metalness={0.1} />
+      <mesh geometry={pedestal} castShadow receiveShadow>
+        <meshStandardMaterial color="#2a160d" roughness={0.7} />
       </mesh>
     </group>
   )

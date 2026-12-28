@@ -5,7 +5,7 @@ import * as THREE from 'three'
 import { PokerTable } from './PokerTable'
 import { Card3D } from './Card3D'
 import { Chips } from './Chips'
-import { Players } from './Player'
+import { Players } from './Players'
 import { Casino } from './Casino'
 import {
   seatCards,
@@ -15,44 +15,65 @@ import {
   BURN_POSITION,
   BOARD_SCALE,
   CARD,
-  CAMERA_HOME,
   FLOOR,
   TABLE,
   SECRET_CARD_KEY,
   secretSlot,
+  playerSpots,
+  COMPACT_VIEW,
   type CardSlot,
 } from './layout'
 import { secretSection } from '../data/portfolio'
 import { getSharedBack, onCardFacesUpdated } from './cardTextures'
 import { getCardGeometry } from './cardGeometry'
-import { createFloorTexture } from './floorTexture'
+import { carpetTexture } from './textures'
 import { Nameplates } from './Nameplates'
+import { PLATE_HALF_W, plateSpots } from './plates'
 import { DealCue } from './DealCue'
+import { FOV, HOME_DIST, HOME_UNIT, LOOK_AT, OPENING } from './view'
 import { motionOff } from './motion'
 import { frameStep } from './frame'
 
-const LOOK_AT = new THREE.Vector3(0, 0.1, -0.2)
 const INTRO_SECONDS = 1.5
-const INTRO_START: [number, number, number] = [0, 17, 23]
 /** Fog distances past the camera's resting distance. */
 const FOG_NEAR = 8.5
 const FOG_FAR = 32.5
 const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3)
 
-/** Direction and base distance of the design camera from the look-at point. */
-const HOME_VEC = new THREE.Vector3(CAMERA_HOME[0], CAMERA_HOME[1], CAMERA_HOME[2]).sub(LOOK_AT)
-const HOME_DIST = HOME_VEC.length()
-const HOME_UNIT = HOME_VEC.clone().normalize()
 /** Table half-width (incl. rail) to keep within the horizontal field of view.
     Derived from the table, so the compact (phone) table needs less pull-back. */
 const TABLE_HALF_W = TABLE.rx + 0.85
 
+/**
+ * The nearest nameplates stand nearer the camera than the middle of the table, so they
+ * reach the sides of the screen before the rail does. For each: how far out it
+ * extends, and how much nearer than the look-at point it sits.
+ */
+const PLATE_REACH = plateSpots.map((a) => ({
+  halfW: Math.abs(a.x) + PLATE_HALF_W + 0.2,
+  nearer: new THREE.Vector3(a.x, a.y, a.z).sub(LOOK_AT).dot(HOME_UNIT),
+}))
+
+/** The same for the players' heads. */
+const HEAD_REACH = playerSpots.map((p) => ({
+  halfW: Math.abs(p.x) + 0.55,
+  nearer: new THREE.Vector3(p.x, 2.6, p.z).sub(LOOK_AT).dot(HOME_UNIT),
+}))
+/** Screens at least this wide for their height have room for the nearest players too. */
+const WIDE = 1.4
+
+/** The camera distance at which the whole table and every nameplate fit across the screen. */
+function fitDistance(tanH: number, aspect: number): number {
+  const reach = aspect >= WIDE && !COMPACT_VIEW ? [...PLATE_REACH, ...HEAD_REACH] : PLATE_REACH
+  return Math.max(HOME_DIST, TABLE_HALF_W / tanH, ...reach.map((p) => p.halfW / tanH + p.nearer))
+}
+
 function Floor() {
-  const tex = useMemo(() => createFloorTexture(), [])
+  const tex = useMemo(() => carpetTexture(), [])
   return (
     <mesh rotation-x={-Math.PI / 2} position-y={FLOOR} receiveShadow>
       <planeGeometry args={[160, 160]} />
-      <meshStandardMaterial map={tex} roughness={0.95} metalness={0} />
+      <meshStandardMaterial map={tex} color="#9a9a9a" roughness={0.95} metalness={0} />
     </mesh>
   )
 }
@@ -200,6 +221,7 @@ function BurnPile({ boardStage }: { boardStage: number }) {
 }
 
 const _camDir = new THREE.Vector3()
+const _home = new THREE.Vector3()
 
 const vignetteMaterial = new THREE.ShaderMaterial({
   transparent: true,
@@ -282,16 +304,14 @@ function DismissCatcher({ onDismiss }: { onDismiss: () => void }) {
 function CameraController({ dealt }: { dealt: boolean }) {
   const size = useThree((s) => s.size)
   const skipZoom = useRef(motionOff())
-  const startT = useRef<number | null>(null)
+  const flown = useRef(0)
 
-  useFrame((state) => {
+  useFrame((state, delta) => {
     const cam = state.camera as THREE.PerspectiveCamera
     const aspect = size.width / Math.max(1, size.height)
-    const tanV = Math.tan((((cam.fov ?? 40) * Math.PI) / 180) / 2)
+    const tanV = Math.tan((((cam.fov ?? FOV) * Math.PI) / 180) / 2)
     const tanH = tanV * aspect
-    // Pull back far enough that the table width fits horizontally — keeps the
-    // sides from being cut off on tall/narrow (mobile) viewports.
-    const dist = Math.max(HOME_DIST, TABLE_HALF_W / tanH)
+    const dist = fitDistance(tanH, aspect)
     // Fog starts just beyond the table from wherever the camera rests, so a
     // tall screen's pulled-back camera doesn't sink the table into it (the
     // fly-in still starts out in the fog).
@@ -309,17 +329,14 @@ function CameraController({ dealt }: { dealt: boolean }) {
     if (skipZoom.current) {
       e = 1
     } else if (dealt) {
-      // Timed from the first frame of the flight, so a pause before it (frames
-      // are drawn on demand) doesn't eat into the animation.
-      if (startT.current === null) startT.current = performance.now()
-      e = easeOutCubic(Math.min(1, (performance.now() - startT.current) / 1000 / INTRO_SECONDS))
+      // Counted in frames actually drawn, so a pause doesn't eat into the
+      // flight: not the wait before it (frames are drawn on demand), nor the
+      // slow first frame of a table that arrives after the deal has begun.
+      flown.current = Math.min(1, flown.current + frameStep(delta) / INTRO_SECONDS)
+      e = easeOutCubic(flown.current)
       if (e < 1) state.invalidate()
     }
-    cam.position.set(
-      THREE.MathUtils.lerp(INTRO_START[0], hx, e),
-      THREE.MathUtils.lerp(INTRO_START[1], hy, e),
-      THREE.MathUtils.lerp(INTRO_START[2], hz, e),
-    )
+    cam.position.copy(OPENING).lerp(_home.set(hx, hy, hz), e)
     cam.lookAt(LOOK_AT)
   })
   return null
@@ -380,48 +397,47 @@ export function Scene({
 
   return (
     <>
-      <color attach="background" args={['#160a10']} />
+      <color attach="background" args={['#120b12']} />
       {/* near/far are set per frame from the camera distance (CameraController). */}
-      <fog attach="fog" args={['#160a10', HOME_DIST + FOG_NEAR, HOME_DIST + FOG_FAR]} />
+      <fog attach="fog" args={['#120b12', HOME_DIST + FOG_NEAR, HOME_DIST + FOG_FAR]} />
 
-      {/* Soft studio reflections: a warm softbox over the table and two dim
-          side panels, filmed once into an environment map (no HDR download).
-          They give the chips, leather, brass and lacquer something to shine
-          with. */}
-      <Environment resolution={128} environmentIntensity={0.55}>
-        <Lightformer form="rect" intensity={3} color="#ffe2b8" position={[0, 9, 1]} target={[0, 0, 0]} scale={[12, 7, 1]} />
-        <Lightformer form="rect" intensity={1.1} color="#a9c8ff" position={[-11, 4, -5]} target={[0, 0, 0]} scale={[9, 4, 1]} />
-        <Lightformer form="rect" intensity={0.9} color="#ffcf96" position={[11, 3, 9]} target={[0, 0, 0]} scale={[9, 4, 1]} />
+      {/* Studio reflections, filmed once into an environment map (no HDR
+          download): a long softbox over the table, warm and cool panels to
+          either side, and a strip behind the camera that puts a highlight in
+          everyone's eyes. */}
+      <Environment resolution={256} environmentIntensity={0.6}>
+        <Lightformer form="rect" intensity={3.2} color="#ffe2b8" position={[0, 9, 1]} target={[0, 0, 0]} scale={[12, 6, 1]} />
+        <Lightformer form="rect" intensity={1.6} color="#9dbcff" position={[-11, 4, -6]} target={[0, 0, 0]} scale={[8, 5, 1]} />
+        <Lightformer form="rect" intensity={1.5} color="#ffb37a" position={[11, 4, -5]} target={[0, 0, 0]} scale={[8, 5, 1]} />
+        <Lightformer form="rect" intensity={1.2} color="#fff1dc" position={[0, 5, 12]} target={[0, 0, 0]} scale={[14, 2, 1]} />
       </Environment>
 
-      <ambientLight intensity={0.3} />
-      <hemisphereLight args={['#9fc8b4', '#140d07', 0.3]} />
-      <spotLight
-        position={[0, 13, 1.5]}
-        angle={0.62}
-        penumbra={0.95}
-        intensity={220}
-        distance={42}
-        decay={2}
-        color="#ffeccb"
-      />
+      {/* Soft fill, so nothing falls to black. */}
+      <hemisphereLight args={['#dfe3ec', '#3b2a24', 0.6]} />
+      {/* The lamp over the table: near white, so the cards stay white. */}
+      <spotLight position={[0, 12.5, 1.2]} angle={0.56} penumbra={0.95} intensity={150} distance={42} decay={2} color="#fff1de" />
+      {/* A little of it bounced off the felt, under the players' chins. */}
+      <pointLight position={[0, 2.6, 0.4]} intensity={6} distance={12} decay={1.6} color="#ffe6c8" />
+      {/* The key: from over the camera's shoulder, onto their faces. */}
       <directionalLight
-        position={[5, 13, 7]}
-        intensity={0.62}
-        color="#ffe8c8"
+        position={[5, 10.5, 10.5]}
+        intensity={1.75}
+        color="#fff0dc"
         castShadow
-        shadow-mapSize={[1024, 1024]}
+        shadow-mapSize={[2048, 2048]}
         shadow-bias={-0.0002}
-        shadow-normalBias={0.04}
+        shadow-normalBias={0.035}
+        shadow-radius={4}
         shadow-camera-near={1}
-        shadow-camera-far={42}
-        shadow-camera-left={-11}
-        shadow-camera-right={11}
-        shadow-camera-top={11}
-        shadow-camera-bottom={-11}
+        shadow-camera-far={34}
+        shadow-camera-left={-10.5}
+        shadow-camera-right={10.5}
+        shadow-camera-top={9.5}
+        shadow-camera-bottom={-9.5}
       />
-      <pointLight position={[-9, 5, 9]} intensity={13} color="#ffd9a0" />
-      <pointLight position={[9, 4, 6]} intensity={8} color="#9fd8ff" />
+      {/* Rim lights from the room behind, to lift the players off the dark. */}
+      <directionalLight position={[-7, 6, -9]} intensity={1.5} color="#b4c6ff" />
+      <directionalLight position={[8, 6, -8]} intensity={1.4} color="#ffc39a" />
 
       <Floor />
       <Casino
@@ -434,7 +450,7 @@ export function Scene({
       />
       <PokerTable />
       <Chips rounds={betStage} />
-      <Players />
+      <Players rounds={betStage} reading={focusedKey !== null} still={still} />
       <Nameplates interactive={dealt && focusedKey === null} onSelect={onSelectSeat} />
       <Deck onPress={onDeckPress} />
       {dealCue && <DealCue label={dealCue} onPress={onDeckPress} />}

@@ -4,6 +4,7 @@ import { Html } from '@react-three/drei'
 import * as THREE from 'three'
 import { createCardFaces, getReadingFace } from './cardTextures'
 import { getCardGeometry } from './cardGeometry'
+import { linkTarget } from '../data/portfolio'
 import { BOARD_SCALE, CARD, DECK_CARDS, DECK_POSITION, DECK_TOP } from './layout'
 import type { CardSlot } from './layout'
 import { SETTLED, frameStep } from './frame'
@@ -365,7 +366,7 @@ export function Card3D({ slot, dealt, focused, interactive, onToggle, onLanded }
                 before it rises, so its links wait that much longer to appear. */}
             <div className="card-link-row" style={outOfDeck && !hiddenAtRest ? undefined : { animationDelay: `${0.6 + PULL_SECONDS}s` }}>
               {actions.map((a) => (
-                <a key={a.href} href={a.href} target="_blank" rel="noopener noreferrer">
+                <a key={a.href} href={a.href} {...linkTarget(a.href)}>
                   {a.label}
                 </a>
               ))}

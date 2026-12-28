@@ -2,8 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { FLOOR, OPEN_SLOT_MACHINES, SLOT_MACHINES, SLOT_ROW_Z, TICKET_SLOT_Y } from './layout'
 import { frameStep } from './frame'
+import { getModel, toGeometry, type ModelName } from './models'
 
 /*
  * The casino floor around the table: a bank of slot machines behind the far
@@ -76,18 +78,6 @@ class Batch {
     return mesh
   }
 
-  /** A capsule from a to b (in parent units); its rounded ends make the joints. */
-  limb(parent: THREE.Object3D, a: Vec3, b: Vec3, r: number, color: string) {
-    const va = new THREE.Vector3(...a)
-    const vb = new THREE.Vector3(...b)
-    const mesh = this.add(parent, capsule(r, va.distanceTo(vb)), color, [
-      (a[0] + b[0]) / 2,
-      (a[1] + b[1]) / 2,
-      (a[2] + b[2]) / 2,
-    ])
-    mesh.quaternion.setFromUnitVectors(UP, vb.sub(va).normalize())
-  }
-
   /** Everything added so far as one geometry. `uv` is kept only when asked for. */
   build(keepUv = false): THREE.BufferGeometry {
     this.root.updateMatrixWorld(true)
@@ -96,8 +86,13 @@ class Batch {
       if (!keepUv) g.deleteAttribute('uv')
       if (!g.index) g = mergeVertices(g)
       g.applyMatrix4(mesh.matrixWorld)
+      // A sculpted part's own colours are its shading, which the colour tints.
+      const shading = g.getAttribute('color')
       const colors = new Float32Array(g.getAttribute('position').count * 3)
-      for (let i = 0; i < colors.length; i += 3) color.toArray(colors, i)
+      for (let i = 0; i < colors.length; i += 3) {
+        color.toArray(colors, i)
+        if (shading) for (let k = 0; k < 3; k += 1) colors[i + k] *= shading.array[i + k]
+      }
       g.setAttribute('color', new THREE.BufferAttribute(colors, 3))
       return g
     })
@@ -107,13 +102,9 @@ class Batch {
   }
 }
 
-const UP = new THREE.Vector3(0, 1, 0)
 const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d)
 const cyl = (rt: number, rb: number, h: number, seg = 16) => new THREE.CylinderGeometry(rt, rb, h, seg)
-const sphere = (r: number, w = 12, h = 10) => new THREE.SphereGeometry(r, w, h)
-const capsule = (r: number, l: number) => new THREE.CapsuleGeometry(r, l, 4, 8)
-/** The top of a sphere: a cap of hair. */
-const cap = (r: number) => new THREE.SphereGeometry(r, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55)
+const rounded = (w: number, h: number, d: number, r: number) => new RoundedBoxGeometry(w, h, d, 3, r)
 
 /** A closed ring along an ellipse (or an open arc of one) at height y. */
 function ellipseTube(rx: number, rz: number, y: number, r: number, from = 0, to = Math.PI * 2) {
@@ -132,61 +123,41 @@ interface Look {
   hair: string
   shirt: string
   pants: string
+  long: boolean
 }
 
 function randomLook(rand: () => number): Look {
-  return { skin: pick(rand, SKINS), hair: pick(rand, HAIRS), shirt: pick(rand, SHIRTS), pants: pick(rand, PANTS) }
+  return { skin: pick(rand, SKINS), hair: pick(rand, HAIRS), shirt: pick(rand, SHIRTS), pants: pick(rand, PANTS), long: rand() < 0.45 }
 }
 
 /** Figures are built in the seated players' units (see Player) and scaled by this. */
 const FIG = 1.95
 
-/**
- * A seated figure on a stool, in figure units: seat top at y = 0, facing +z,
- * hands resting at `hand` (one each side of the middle).
- */
-function seatedFigure(b: Batch, g: THREE.Group, look: Look, seatY: number, hand: [number, number], stool = true) {
+/** Dress a sculpted figure: each garment in its own colour. */
+function dressed(b: Batch, g: THREE.Object3D, model: ModelName, look: Look, extra: Record<string, string> = {}, y = 0) {
+  const colors: Record<string, string> = { skin: look.skin, hair: look.hair, top: look.shirt, legs: look.pants, ink: '#1a1210', shoes: '#2b2321', ...extra }
+  for (const m of getModel(model).meshes) b.add(g, toGeometry(m), colors[m.mat], [0, y, 0])
+}
+
+/** A seated figure on a stool, in figure units: seat top at y = 0, facing +z, hands on the rail. */
+function seatedFigure(b: Batch, g: THREE.Group, look: Look, seatY: number, stool = true) {
   const floor = (FLOOR - seatY) / FIG
   if (stool) {
-    b.add(g, cyl(0.34, 0.34, 0.08, 18), '#3a1418', [0, -0.04, 0])
-    b.add(g, cyl(0.04, 0.05, -0.08 - floor, 10), '#1c130d', [0, (floor - 0.08) / 2, 0])
+    b.add(g, cyl(0.33, 0.3, 0.09, 24), '#4a1a20', [0, -0.03, 0])
+    b.add(g, cyl(0.335, 0.335, 0.02, 24), '#8a6a34', [0, -0.08, 0])
+    b.add(g, cyl(0.035, 0.05, -0.08 - floor, 10), '#1c130d', [0, (floor - 0.08) / 2, 0])
     b.add(g, cyl(0.24, 0.28, 0.04, 18), '#1c130d', [0, floor + 0.02, 0])
   }
-  for (const s of [-1, 1]) {
-    b.limb(g, [s * 0.15, 0.12, -0.02], [s * 0.15, 0.12, 0.4], 0.12, look.pants)
-    b.limb(g, [s * 0.15, 0.1, 0.42], [s * 0.15, Math.max(floor + 0.1, -0.7), 0.5], 0.095, look.pants)
-  }
-  b.add(g, capsule(0.25, 0.52), look.shirt, [0, 0.7, 0], [0.06, 0, 0], [1.18, 1, 0.8])
-  b.add(g, cyl(0.08, 0.09, 0.16, 10), look.skin, [0, 1.24, 0.02])
-  b.add(g, sphere(0.19), look.skin, [0, 1.42, 0.04], undefined, [0.95, 1.1, 1])
-  b.add(g, cap(0.2), look.hair, [0, 1.45, 0.01], [-0.3, 0, 0], [1, 1.05, 1.08])
-  for (const s of [-1, 1]) {
-    const shoulder: Vec3 = [s * 0.31, 1.06, 0.02]
-    const elbow: Vec3 = [s * 0.36, 0.72, 0.26]
-    const wrist: Vec3 = [s * 0.2, hand[0], hand[1]]
-    b.limb(g, shoulder, elbow, 0.085, look.shirt)
-    b.limb(g, elbow, wrist, 0.072, look.shirt)
-    b.add(g, sphere(0.075, 10, 8), look.skin, [wrist[0] * 0.85, wrist[1], wrist[2] + 0.06], undefined, [1, 0.7, 1.3])
-  }
+  dressed(b, g, look.long ? 'guestB' : 'guestA', look)
 }
 
-/** A dealer standing behind a table, hands on the felt, in figure units (feet at y = 0). */
+/** A dealer's shoulders above the felt, less their height in the model. */
+const DEALER_LIFT = 0.6 - 1.055
+
+/** A dealer standing behind a table, hands on its edge, in figure units (feet at y = 0). */
 function dealer(b: Batch, g: THREE.Group, look: Look) {
-  const top = -FLOOR / FIG // the felt, in figure units above the floor
-  for (const s of [-1, 1]) b.add(g, capsule(0.1, top - 0.35), '#15161a', [s * 0.13, (top - 0.35) / 2 + 0.1, 0])
-  b.add(g, capsule(0.25, 0.6), '#f1ede4', [0, top + 0.2, 0], undefined, [1.15, 1, 0.78])
-  b.add(g, capsule(0.255, 0.42), '#17181c', [0, top + 0.12, 0.004], undefined, [1.17, 1, 0.8])
-  b.add(g, box(0.05, 0.05, 0.02), '#7a1f2b', [0, top + 0.68, 0.2])
-  b.add(g, sphere(0.19), look.skin, [0, top + 0.98, 0.02], undefined, [0.95, 1.1, 1])
-  b.add(g, cap(0.2), look.hair, [0, top + 1.01, 0], [-0.3, 0, 0], [1, 1.05, 1.08])
-  for (const s of [-1, 1]) {
-    b.limb(g, [s * 0.31, top + 0.6, 0], [s * 0.36, top + 0.25, 0.2], 0.08, '#f1ede4')
-    b.limb(g, [s * 0.36, top + 0.25, 0.2], [s * 0.2, top + 0.05, 0.5], 0.068, '#f1ede4')
-  }
+  dressed(b, g, 'dealer', look, { top: '#e6e0d4', vest: '#17181c', bow: '#7a1f2b', legs: '#15161a' }, -FLOOR / FIG + DEALER_LIFT)
 }
-
-/** Where a player's hands rest on a table's rail, in figure units (height, reach). */
-const RAIL_HANDS: [number, number] = [0.42, 0.62]
 
 /** A pendant lamp: a cord, a dark shade, and its glowing underside (on the glow batch). */
 function pendant(still: Batch, glow: Batch, x: number, z: number, y: number, w: number, d: number) {
@@ -231,7 +202,7 @@ function pokerTable(still: Batch, glow: Batch, pools: Pool[], rand: () => number
     const pz = rz * Math.sin(a) + (nz / nl) * 1.35
     if (rand() < 0.2) continue // an empty seat
     const fig = still.group(g, [px, -0.35, pz], Math.atan2(-nx, -nz), FIG)
-    seatedFigure(still, fig, randomLook(rand), -0.35, RAIL_HANDS)
+    seatedFigure(still, fig, randomLook(rand), -0.35)
     // Their two cards.
     still.add(g, box(0.5, 0.02, 0.7), '#efe6d2', [px * 0.66, 0.012, pz * 0.66], [0, rand(), 0])
   }
@@ -262,7 +233,7 @@ function blackjackTable(still: Batch, glow: Batch, pools: Pool[], rand: () => nu
     const pz = Math.sin(a) * (R + 1.3)
     if (rand() < 0.25) continue
     const fig = still.group(g, [px, -0.35, pz], Math.atan2(-px, -pz), FIG)
-    seatedFigure(still, fig, randomLook(rand), -0.35, RAIL_HANDS)
+    seatedFigure(still, fig, randomLook(rand), -0.35)
     still.add(g, box(0.5, 0.02, 0.7), '#efe6d2', [px * 0.62, 0.012, pz * 0.62], [0, a, 0])
   }
   dealer(still, still.group(g, [0, FLOOR, -0.75], 0, FIG), randomLook(rand))
@@ -316,14 +287,23 @@ const PAY_MARKS = (() => {
  */
 function slotMachine(still: Batch, glow: Batch, screens: Batch, g: THREE.Group, theme: number, reels?: Batch) {
   const t = SLOT_THEMES[theme]
-  still.add(g, box(2.1, CABINET_TOP - FLOOR, 1.9), '#121214', [0, (FLOOR + CABINET_TOP) / 2, 0])
-  still.add(g, box(2.0, 0.2, 0.8), '#1d1d22', [0, CABINET_TOP + 0.08, 0.6], [0.28, 0, 0])
-  still.add(g, box(2.1, 2.5, 1.2), t.body, [0, SCREEN.y, -0.35], [-0.1, 0, 0])
+  still.add(g, rounded(2.12, CABINET_TOP - FLOOR, 1.9, 0.12), '#1a1a1f', [0, (FLOOR + CABINET_TOP) / 2, 0])
+  still.add(g, rounded(1.6, 0.8, 0.1, 0.04), t.body, [0, FLOOR + 1.0, 0.93])
+  glow.add(g, box(1.9, 0.04, 0.03), t.light, [0, FLOOR + 0.3, 0.955])
+  still.add(g, rounded(2.16, 0.22, 0.86, 0.09), '#2a2a31', [0, CABINET_TOP + 0.08, 0.6], [0.28, 0, 0])
+  still.add(g, rounded(2.14, 2.62, 1.2, 0.16), t.body, [0, SCREEN.y, -0.35], [-0.1, 0, 0])
+  // A chrome bezel round the screen.
+  for (const s of [-1, 1]) {
+    still.add(g, rounded(0.07, SCREEN.h + 0.16, 0.06, 0.025), '#b9b9c4', [s * (SCREEN.w / 2 + 0.035), SCREEN.y, SCREEN.z], [SCREEN.tilt, 0, 0])
+    still.add(g, rounded(SCREEN.w + 0.14, 0.07, 0.06, 0.025), '#b9b9c4', [0, SCREEN.y + s * (SCREEN.h / 2 + 0.035), SCREEN.z - s * SCREEN.h * 0.05], [SCREEN.tilt, 0, 0])
+  }
   // Buttons along the deck.
   for (let i = 0; i < (reels ? 3 : 4); i += 1) {
     glow.add(g, box(0.26, 0.06, 0.18), i === 3 ? '#ff5a3b' : '#ffe7a0', [(i - 1.5) * 0.42, BUTTON_DECK.y, BUTTON_DECK.z], [BUTTON_DECK.tilt, 0, 0])
   }
-  glow.add(g, box(2.16, 0.55, 1.1), t.light, [0, SCREEN.y + 1.55, -0.4])
+  // An arched topper, lit from inside.
+  glow.add(g, new THREE.CylinderGeometry(1, 1, 0.5, 32, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2), t.light, [0, SCREEN.y + 1.3, -0.4], undefined, [0.98, 0.72, 1])
+  still.add(g, new THREE.TorusGeometry(1, 0.055, 8, 32, Math.PI), '#b9b9c4', [0, SCREEN.y + 1.3, -0.14], undefined, [1.02, 0.76, 1])
   for (const s of [-1, 1]) glow.add(g, box(0.06, 2.4, 0.06), t.light, [s * 1.04, SCREEN.y, 0.27], [-0.1, 0, 0])
   // The ticket slot, a dark slit in a chrome bezel under the deck.
   still.add(g, box(0.76, 0.14, 0.02), '#8c8c94', [0, TICKET_SLOT_Y, 0.955])
@@ -493,6 +473,7 @@ function buildRoom() {
   const screens = new Batch(root)
   const reels = new Batch(root)
   const pools: Pool[] = []
+  const halos = new Batch(root)
 
   // Two banks of slot machines behind the far players, facing the table, with
   // a few people playing them. The gap between the banks stays dark, so the
@@ -500,11 +481,17 @@ function buildRoom() {
   SLOT_MACHINES.forEach(({ x, played }, i) => {
     const g = still.group(still.root, [x, 0, SLOT_ROW_Z])
     slotMachine(still, glow, screens, g, i % SLOT_THEMES.length, played ? undefined : reels)
+    // Its light: a bloom round the topper and the screen, and a spill on the carpet.
+    const { light } = SLOT_THEMES[i % SLOT_THEMES.length]
+    const plane = () => new THREE.PlaneGeometry(1, 1)
+    halos.add(g, plane(), light, [0, SCREEN.y + 1.6, -0.1], undefined, [4.6, 3, 1])
+    halos.add(g, plane(), light, [0, SCREEN.y, 0.34], [SCREEN.tilt, 0, 0], [4, 4.4, 1])
+    halos.add(g, plane(), light, [0, FLOOR + 0.03, 2], [-Math.PI / 2, 0, 0], [4.4, 4.6, 1])
     // A stool's player sits facing the machine (-z), reaching for the deck.
     if (played) {
       const seatY = STOOL_Y + 0.06
       const fig = still.group(g, [0, seatY, 1.8], Math.PI, FIG)
-      seatedFigure(still, fig, randomLook(rand), seatY, [(BUTTON_DECK.y - 0.03 - seatY) / FIG, 0.55], false)
+      seatedFigure(still, fig, randomLook(rand), seatY, false)
     }
   })
   for (const side of [-1, 1]) pools.push({ x: side * 5.75, z: SLOT_ROW_Z + 2.2, y: FLOOR + 0.02, sx: 9, sz: 5, yaw: 0 })
@@ -530,6 +517,7 @@ function buildRoom() {
     screens: screens.build(true),
     reels: reels.build(true),
     pools: poolBatch.build(true),
+    halos: halos.build(true),
   }
 }
 
@@ -544,13 +532,16 @@ const LANES = [
   { offset: -0.7, dir: 1, speed: 2.5 },
   { offset: 0.7, dir: -1, speed: 2.8 },
 ]
-const WALKERS_PER_LANE = 4
+const WALKERS_PER_LANE = 2
 /** Walkers' parts are built about 2.5 tall, in the seated players' units. */
 const WALKER_SCALE = 1.95
 /** World distance covered by one full stride (a step with each foot). */
 const STRIDE = 4.2
-const HIP: Vec3 = [0.13, 1.18, 0]
-const SHOULDER: Vec3 = [0.31, 1.93, 0]
+/** Walkers' joints, from the floor up (see buildWalker in scripts/sculpt). */
+const HIP: Vec3 = [0.1, 1.14, 0]
+const KNEE = -0.52
+const SHOULDER: Vec3 = [0.245, 1.9, -0.01]
+const ELBOW = -0.38
 
 interface Lane {
   points: THREE.Vector2[]
@@ -596,46 +587,20 @@ function along(lane: Lane, s: number, out: THREE.Vector2): THREE.Vector2 {
   return _p
 }
 
-/** The body parts, each in walker units with its joint at the origin. */
-function walkerGeometries() {
-  const leg = new Batch()
-  leg.add(leg.root, capsule(0.1, 1.0), '#ffffff', [0, -0.58, 0])
-  leg.add(leg.root, box(0.15, 0.09, 0.28), '#262222', [0, -1.135, 0.05])
-  const torso = new Batch()
-  const profile: [number, number][] = [
-    [0.001, 1.06], [0.24, 1.06], [0.25, 1.2], [0.24, 1.42], [0.27, 1.66],
-    [0.28, 1.82], [0.25, 1.93], [0.16, 2.0], [0.08, 2.03], [0.001, 2.04],
-  ]
-  torso.add(torso.root, new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)), 16), '#ffffff', [0, 0, 0], undefined, [1.2, 1, 0.78])
-  const head = new Batch()
-  head.add(head.root, cyl(0.075, 0.085, 0.2, 10), '#ffffff', [0, 2.1, 0.01])
-  head.add(head.root, sphere(0.19, 14, 12), '#ffffff', [0, 2.3, 0.03], undefined, [0.95, 1.1, 1])
-  const hair = new Batch()
-  hair.add(hair.root, cap(0.2), '#ffffff', [0, 2.33, 0], [-0.3, 0, 0], [1, 1.05, 1.08])
-  const arm = new Batch()
-  arm.add(arm.root, capsule(0.08, 0.72), '#ffffff', [0, -0.4, 0])
-  const hand = new Batch()
-  hand.add(hand.root, sphere(0.075, 10, 8), '#ffffff', [0, -0.86, 0.01], undefined, [0.9, 1.2, 0.9])
-  return {
-    leg: leg.build(),
-    torso: torso.build(),
-    head: head.build(),
-    hair: hair.build(),
-    arm: arm.build(),
-    hand: hand.build(),
-  }
-}
-
-type Part = 'leg' | 'torso' | 'head' | 'hair' | 'arm' | 'hand'
-/** Each body part, and how many of it a walker has. */
-const PARTS: [Part, number][] = [
-  ['leg', 2],
-  ['torso', 1],
-  ['head', 1],
-  ['hair', 1],
-  ['arm', 2],
-  ['hand', 2],
-]
+/** Each sculpted body part, how many of it a walker has, and what colours it. */
+const PARTS = {
+  torso: { count: 1, color: 'shirt' },
+  head: { count: 1, color: 'skin' },
+  hair: { count: 1, color: 'hair' },
+  upperArm: { count: 2, color: 'shirt' },
+  foreArm: { count: 2, color: 'shirt' },
+  hand: { count: 2, color: 'skin' },
+  thigh: { count: 2, color: 'pants' },
+  shin: { count: 2, color: 'pants' },
+  shoe: { count: 2, color: 'shoes' },
+} as const
+type Part = keyof typeof PARTS
+const PART_NAMES = Object.keys(PARTS) as Part[]
 
 interface Walker {
   lane: number
@@ -667,25 +632,22 @@ function Walkers({ still }: { still: boolean }) {
     })
     return out
   }, [lanes])
-  const geo = useMemo(() => walkerGeometries(), [])
+  const geo = useMemo(() => Object.fromEntries(getModel('walker').meshes.map((m) => [m.mat, toGeometry(m)])) as Record<Part, THREE.BufferGeometry>, [])
   const meshes = useRef<Partial<Record<Part, THREE.InstancedMesh>>>({})
   const time = useRef(0)
 
   // Colours are set once: shirts, trousers, skin and hair per person.
   useLayoutEffect(() => {
-    const m = meshes.current
     const c = new THREE.Color()
-    walkers.forEach((w, i) => {
-      for (const side of [0, 1]) {
-        m.leg?.setColorAt(i * 2 + side, c.set(w.look.pants))
-        m.arm?.setColorAt(i * 2 + side, c.set(w.look.shirt))
-        m.hand?.setColorAt(i * 2 + side, c.set(w.look.skin))
-      }
-      m.torso?.setColorAt(i, c.set(w.look.shirt))
-      m.head?.setColorAt(i, c.set(w.look.skin))
-      m.hair?.setColorAt(i, c.set(w.look.hair))
-    })
-    for (const mesh of Object.values(m)) if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+    for (const name of PART_NAMES) {
+      const mesh = meshes.current[name]
+      if (!mesh) continue
+      const { count, color } = PARTS[name]
+      walkers.forEach((w, i) => {
+        for (let side = 0; side < count; side += 1) mesh.setColorAt(i * count + side, c.set(color === 'shoes' ? '#2b2321' : w.look[color]))
+      })
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+    }
   }, [walkers])
 
   useFrame((_, delta) => {
@@ -698,26 +660,39 @@ function Walkers({ still }: { still: boolean }) {
       const pos = along(lanes[w.lane], w.s0 + lane.dir * travelled, _dir)
       const yaw = Math.atan2(_dir.x * lane.dir, _dir.y * lane.dir)
       const phase = ((travelled + w.s0) / STRIDE) * Math.PI * 2
-      const swing = Math.sin(phase) * 0.42
-      const bob = 0.05 * Math.cos(phase * 2)
+      const bob = 0.045 * Math.cos(phase * 2)
       _base.makeRotationY(yaw).setPosition(pos.x, FLOOR + bob, pos.y)
-      _base.multiply(_m.makeScale(WALKER_SCALE, WALKER_SCALE, WALKER_SCALE))
-      m.torso?.setMatrixAt(i, _base)
-      m.head?.setMatrixAt(i, _base)
-      m.hair?.setMatrixAt(i, _base)
+      const tall = WALKER_SCALE * (0.96 + 0.08 * ((i * 0.37) % 1))
+      _base.multiply(_m.makeScale(tall, tall, tall))
+      // The body turns a little against the hips with each step.
+      _joint.copy(_base).multiply(_m.makeTranslation(0, HIP[1], 0)).multiply(_rot.makeRotationY(Math.sin(phase) * 0.07))
+      m.torso?.setMatrixAt(i, _joint)
+      m.head?.setMatrixAt(i, _joint)
+      m.hair?.setMatrixAt(i, _joint)
       for (const side of [0, 1]) {
+        const k = i * 2 + side
         const sx = side ? 1 : -1
-        const legSwing = side ? swing : -swing
-        _joint.copy(_base).multiply(_m.makeTranslation(sx * HIP[0], HIP[1], HIP[2])).multiply(_rot.makeRotationX(legSwing))
-        m.leg?.setMatrixAt(i * 2 + side, _joint)
-        // Arms swing against the legs, held a little out from the body.
+        const p = phase + side * Math.PI
+        // The thigh swings; the knee folds as the leg comes through.
+        _joint
+          .copy(_base)
+          .multiply(_m.makeTranslation(sx * HIP[0], HIP[1], HIP[2]))
+          .multiply(_rot.makeRotationX(-Math.sin(p) * 0.44 - 0.06))
+        m.thigh?.setMatrixAt(k, _joint)
+        _joint.multiply(_m.makeTranslation(0, KNEE, 0)).multiply(_rot.makeRotationX(0.12 + 0.75 * Math.max(0, Math.cos(p)) ** 1.5))
+        m.shin?.setMatrixAt(k, _joint)
+        m.shoe?.setMatrixAt(k, _joint)
+        // Arms swing against the legs, bent a little at the elbow.
+        const arm = Math.sin(p) * 0.36
         _joint
           .copy(_base)
           .multiply(_m.makeTranslation(sx * SHOULDER[0], SHOULDER[1], SHOULDER[2]))
-          .multiply(_rot.makeRotationX(-legSwing * 0.7))
-          .multiply(_m.makeRotationZ(sx * 0.06))
-        m.arm?.setMatrixAt(i * 2 + side, _joint)
-        m.hand?.setMatrixAt(i * 2 + side, _joint)
+          .multiply(_rot.makeRotationX(arm))
+          .multiply(_m.makeRotationZ(sx * 0.11))
+        m.upperArm?.setMatrixAt(k, _joint)
+        _joint.multiply(_m.makeTranslation(0, ELBOW, 0)).multiply(_rot.makeRotationX(-0.28 - Math.max(0, -arm) * 0.9))
+        m.foreArm?.setMatrixAt(k, _joint)
+        m.hand?.setMatrixAt(k, _joint)
       }
     })
     for (const mesh of Object.values(m)) mesh.instanceMatrix.needsUpdate = true
@@ -726,7 +701,7 @@ function Walkers({ still }: { still: boolean }) {
   const n = walkers.length
   return (
     <>
-      {PARTS.map(([part, perWalker]) => (
+      {PART_NAMES.map((part) => (
         // Not frustum-culled: they move, which would leave a cached bounding
         // sphere stale.
         <instancedMesh
@@ -735,11 +710,10 @@ function Walkers({ still }: { still: boolean }) {
             if (mesh) meshes.current[part] = mesh
             else delete meshes.current[part]
           }}
-          args={[geo[part], undefined, n * perWalker]}
+          args={[geo[part], undefined, n * PARTS[part].count]}
           frustumCulled={false}
         >
-          {/* Only the legs' vertex colours matter: their shoes are dark. */}
-          <meshStandardMaterial color={ROOM_TINT} vertexColors={part === 'leg'} roughness={0.8} />
+          <meshStandardMaterial color={ROOM_TINT} vertexColors roughness={0.8} />
         </instancedMesh>
       ))}
     </>
@@ -964,6 +938,9 @@ export function Casino({ animate, still, onJackpot }: { animate: boolean; still:
       </mesh>
       <mesh geometry={room.pools} renderOrder={-1}>
         <meshBasicMaterial map={poolTex} color="#ffcf8f" transparent opacity={0.22} depthWrite={false} />
+      </mesh>
+      <mesh geometry={room.halos} renderOrder={1} raycast={() => null}>
+        <meshBasicMaterial map={poolTex} vertexColors transparent opacity={0.17} depthWrite={false} blending={THREE.AdditiveBlending} />
       </mesh>
       <SlotMachines reels={room.reels} still={still} onJackpot={onJackpot} />
       <Walkers still={still} />

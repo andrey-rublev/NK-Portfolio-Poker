@@ -93,6 +93,8 @@ function metrics(s: number): Metrics {
   }
 }
 
+/** Larger text for single cards with room to spare, tried largest first. */
+const ROOMY_SCALES = [1.6, 1.5, 1.4, 1.3, 1.25, 1.2, 1.15, 1.1, 1.05]
 /** Progressively smaller text, tried in order until the content fits. */
 const SCALES = [1, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7]
 
@@ -179,8 +181,24 @@ function itemsHeight(items: Item[], from: number, to: number, m: Metrics): numbe
   return total
 }
 
+/** Whether every line stays inside the margins; a long word or address can't wrap. */
+function linesFit(ctx: Ctx, items: Item[], m: Metrics): boolean {
+  return items.every((it) => {
+    const sub = it.kind === 'sub'
+    ctx.font = sub ? m.subFont : m.bulletFont
+    const indent = sub ? (it.logo ? m.subLogoIndent : 0) : it.logo ? m.logoIndent : m.indent
+    return it.lines.every((ln) => ctx.measureText(ln).width <= CONTENT_W - indent)
+  })
+}
+
 /** Build the items at the largest scale whose total height fits `cap`. */
 function fitItems(ctx: Ctx, groups: CardGroup[], cap: number): { items: Item[]; m: Metrics } {
+  // A card with little on it is set larger, as long as it stays airy.
+  for (const scale of ROOMY_SCALES) {
+    const m = metrics(scale)
+    const items = buildItems(ctx, groups, m)
+    if (itemsHeight(items, 0, items.length, m) <= cap * 0.96 && linesFit(ctx, items, m)) return { items, m }
+  }
   let fallback: { items: Item[]; m: Metrics } | null = null
   for (const scale of SCALES) {
     const m = metrics(scale)
@@ -249,46 +267,54 @@ function drawItems(
   return y
 }
 
-function headerFont(ctx: Ctx, size: number): Ctx {
-  ctx.font = `900 ${size}px "Mulish Variable", system-ui, sans-serif`
-  return ctx
+const SUITS = { spades: '\u2660\uFE0E', hearts: '\u2665\uFE0E', clubs: '\u2663\uFE0E', diamonds: '\u2666\uFE0E' }
+const suitColor = (s: PortfolioCardData) => (s.suit === 'hearts' || s.suit === 'diamonds' ? '#bf1f2f' : '#1d2126')
+
+/** A card's index, its rank over its suit, centred on x with its top at y. */
+function drawIndex(ctx: Ctx, s: PortfolioCardData, x: number, y: number, size: number) {
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'alphabetic'
+  ctx.fillStyle = suitColor(s)
+  ctx.font = `800 ${size}px "Mulish Variable", system-ui, sans-serif`
+  ctx.letterSpacing = s.rank.length > 1 ? `${-size * 0.08}px` : '0px'
+  ctx.fillText(s.rank, x, y + size * 0.72)
+  ctx.letterSpacing = '0px'
+  ctx.font = `${size * 0.92}px "Segoe UI Symbol", "Apple Symbols", "Noto Sans Symbols 2", system-ui, sans-serif`
+  ctx.fillText(SUITS[s.suit], x, y + size * 1.58)
 }
 
-/** The section header at the top of a card; returns the y below it. */
-function drawHeader(ctx: Ctx, label: string, accent: string): number {
+/** The section's name at the top of a card, its index opposite; returns the y below them. */
+function drawHeader(ctx: Ctx, s: PortfolioCardData): number {
+  drawIndex(ctx, s, W - PAD - 14, TOP - 12, 40)
   ctx.textAlign = 'left'
-  ctx.textBaseline = 'top'
-  const tokens = labelTokens(label)
-  const widest = (lns: string[]) => Math.max(...lns.map((l) => ctx.measureText(l).width))
-  let size = 46
-  let lines = wrapBig(headerFont(ctx, size), tokens, CONTENT_W)
-  while ((lines.length > 2 || widest(lines) > CONTENT_W) && size > 26) {
+  ctx.textBaseline = 'alphabetic'
+  let size = 74
+  do {
+    ctx.font = `700 ${size}px "Cormorant Garamond Variable", Georgia, serif`
     size -= 2
-    lines = wrapBig(headerFont(ctx, size), tokens, CONTENT_W)
-  }
-  let y = TOP
-  ctx.fillStyle = inkColor(accent)
-  for (const ln of lines) {
-    ctx.fillText(ln, PAD, y)
-    y += size * 1.02
-  }
-  ctx.fillStyle = accent
-  ctx.fillRect(PAD, y + 2, 64, 6)
-  return y + 24
+  } while (ctx.measureText(s.label).width > CONTENT_W - 60 && size > 40)
+  ctx.fillStyle = '#1d2126'
+  ctx.fillText(s.label, PAD - 3, TOP + 46)
+  ctx.fillStyle = s.accent
+  ctx.fillRect(PAD, TOP + 64, 64, 5)
+  return TOP + 90
 }
 
-
+/** Smooth ivory stock, with a fine double rule in the section's colour just inside the edge. */
 function paper(ctx: CanvasRenderingContext2D, accent: string) {
   // The card's rounded geometry clips the silhouette, so the fill is a full
-  // opaque rectangle; the accent keyline sits inside it.
+  // opaque rectangle.
   const grad = ctx.createLinearGradient(0, 0, 0, H)
-  grad.addColorStop(0, '#fffdf7')
-  grad.addColorStop(1, '#f1e7d4')
+  grad.addColorStop(0, '#fffefa')
+  grad.addColorStop(1, '#f7f1e4')
   ctx.fillStyle = grad
   ctx.fillRect(0, 0, W, H)
   ctx.strokeStyle = accent
-  ctx.lineWidth = 12
-  roundedRect(ctx, 22, 22, W - 44, H - 44, 28)
+  ctx.lineWidth = 5
+  roundedRect(ctx, 20, 20, W - 40, H - 40, 26)
+  ctx.stroke()
+  ctx.lineWidth = 1.5
+  roundedRect(ctx, 28, 28, W - 56, H - 56, 19)
   ctx.stroke()
 }
 
@@ -309,7 +335,7 @@ function buildHandSpread(s: PortfolioCardData, scale = 1): Spread {
   paper(left.ctx, s.accent)
   paper(right.ctx, s.accent)
 
-  const yLeft = drawHeader(left.ctx, s.label, s.accent)
+  const yLeft = drawHeader(left.ctx, s)
   const yRight = TOP
   const leftCap = H - BOTTOM - yLeft
   const rightCap = H - BOTTOM - yRight
@@ -366,63 +392,40 @@ function buildHandSpread(s: PortfolioCardData, scale = 1): Spread {
   return { left: left.c, right: right.c }
 }
 
-/** Tokens for the big cover label, breaking at spaces and after hyphens. */
-function labelTokens(label: string): string[] {
-  return label
-    .toUpperCase()
-    .split(/\s+/)
-    .flatMap((w) => (w.includes('-') ? w.split(/(?<=-)/) : [w]))
-}
+/** Largest title size on the board's cards; longer names shrink to fit the width. */
+const COVER_TITLE = 120
+/**
+ * Board titles are drawn this much taller than they are wide. The cards are
+ * read at a slant, which flattens the letters; this puts their height back.
+ */
+const COVER_STRETCH = 1.75
 
-function wrapBig(ctx: Ctx, tokens: string[], maxW: number): string[] {
-  const lines: string[] = []
-  let line = ''
-  for (const tok of tokens) {
-    const sep = line && !line.endsWith('-') ? ' ' : ''
-    const test = line + sep + tok
-    if (line && ctx.measureText(test).width > maxW) {
-      lines.push(line)
-      line = tok
-    } else {
-      line = test
-    }
-  }
-  if (line) lines.push(line)
-  return lines
-}
-
-/** Community "cover" shown on the board: the section name, wrapped big. */
+/** The face a board card shows on the felt: a playing card, with the section's name across the middle. */
 function drawCommunityCover(s: PortfolioCardData): HTMLCanvasElement {
   const { c, ctx } = canvas2d()
   paper(ctx, s.accent)
+  drawIndex(ctx, s, 92, 52, 104)
+  ctx.save()
+  ctx.translate(W, H)
+  ctx.rotate(Math.PI)
+  drawIndex(ctx, s, 92, 52, 104)
+  ctx.restore()
+
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-
-  const tokens = labelTokens(s.label)
-  const maxW = W - 32
-  ctx.letterSpacing = '-1px'
-  let size = 156
-  let lines: string[] = []
-  for (; size >= 52; size -= 3) {
+  let size = COVER_TITLE
+  do {
     ctx.font = `900 ${size}px "Mulish Variable", system-ui, sans-serif`
-    lines = wrapBig(ctx, tokens, maxW)
-    const widest = Math.max(...lines.map((l) => ctx.measureText(l).width))
-    if (widest <= maxW && lines.length * size * 1.02 <= H - 110) break
-  }
-
-  const lh = size * 1.02
-  let y = H / 2 - ((lines.length - 1) * lh) / 2 - 6
-  ctx.lineJoin = 'round'
-  for (const ln of lines) {
-    ctx.strokeStyle = 'rgba(0,0,0,0.5)'
-    ctx.lineWidth = Math.max(4, size * 0.05)
-    ctx.strokeText(ln, W / 2, y)
-    ctx.fillStyle = '#000000'
-    ctx.fillText(ln, W / 2, y)
-    y += lh
-  }
+    size -= 3
+  } while (ctx.measureText(s.label).width > W - 72)
+  ctx.save()
+  ctx.translate(W / 2, H / 2 - 4)
+  ctx.scale(1, COVER_STRETCH)
+  ctx.fillStyle = '#1d2126'
+  ctx.fillText(s.label, 0, 0)
+  ctx.restore()
   ctx.fillStyle = s.accent
-  ctx.fillRect(W / 2 - 90, y - lh / 2 + size * 0.46, 180, 12)
+  ctx.fillRect(W / 2 - 64, H / 2 + 92, 128, 12)
   return c
 }
 
@@ -430,7 +433,7 @@ function drawCommunityCover(s: PortfolioCardData): HTMLCanvasElement {
 function drawCommunityContent(s: PortfolioCardData, scale = 1): HTMLCanvasElement {
   const { c, ctx } = canvas2d(scale)
   paper(ctx, s.accent)
-  const y0 = drawHeader(ctx, s.label, s.accent)
+  const y0 = drawHeader(ctx, s)
   const { items, m } = fitItems(ctx, s.groups, H - BOTTOM - y0)
   drawItems(ctx, items, 0, items.length, y0, s.accent, m)
   return c
@@ -438,12 +441,12 @@ function drawCommunityContent(s: PortfolioCardData, scale = 1): HTMLCanvasElemen
 
 /* ---------- About card: headshot on the left, bio on the right ---------- */
 
-const ABOUT_PHOTO = { x: PAD - 6, y: 160, w: W - (PAD - 6) * 2, h: 460 }
+const ABOUT_PHOTO = { x: PAD - 6, y: 168, w: W - (PAD - 6) * 2, h: 460 }
 
 function drawAboutLeft(s: PortfolioCardData, scale = 1): HTMLCanvasElement {
   const { c, ctx } = canvas2d(scale)
   paper(ctx, s.accent)
-  drawHeader(ctx, s.label, s.accent)
+  drawHeader(ctx, s)
   const { x, y, w, h } = ABOUT_PHOTO
   // Soft placeholder + person silhouette, shown until the photo loads.
   ctx.save()

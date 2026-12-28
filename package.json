@@ -9,10 +9,12 @@
     "postbuild": "node scripts/spa-fallback.mjs",
     "lint": "eslint .",
     "preview": "npm run build && wrangler dev",
+    "sculpt": "node scripts/sculpt/index.mjs",
     "fetch:data": "node scripts/fetch-data.mjs",
     "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
+    "@fontsource-variable/archivo": "^6.0.0",
     "@fontsource-variable/cormorant-garamond": "^5.3.0",
     "@fontsource-variable/mulish": "^5.3.0",
     "@react-spring/three": "^10.1.0",
@@ -34,6 +36,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.2",
     "globals": "^17.5.0",
+    "meshoptimizer": "^1.1.1",
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.58.2",
     "vite": "^8.0.9",

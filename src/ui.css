@@ -2,10 +2,7 @@
   position: fixed;
   inset: 0;
   overflow: hidden;
-  background:
-    radial-gradient(circle at 50% 18%, rgba(43, 150, 98, 0.18), transparent 46%),
-    radial-gradient(circle at 50% 100%, rgba(239, 188, 91, 0.1), transparent 40%),
-    #04100b;
+  background: #120b12;
 }
 
 .app-shell canvas {
@@ -37,17 +34,18 @@ html[data-scroll-shim='on'] .app-shell canvas {
   gap: 0.15rem;
   width: max-content;
   max-width: min(340px, calc(100vw - 32px));
-  padding: 0.7rem 1.05rem 0.8rem;
-  border-radius: 16px;
-  background: rgba(6, 22, 15, 0.46);
-  border: 1px solid rgba(255, 244, 222, 0.14);
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
   color: rgba(255, 244, 222, 0.9);
-  text-shadow: 0 6px 22px rgba(0, 0, 0, 0.6);
+  text-shadow: 0 1px 2px rgba(10, 5, 9, 0.8), 0 2px 22px rgba(10, 5, 9, 0.9);
   pointer-events: none;
   transition: opacity 0.4s ease;
+}
+
+/* On wide screens it sits like a title card in the lower left, clear of every face. */
+@media (min-aspect-ratio: 11/10) {
+  .scene-hud {
+    top: auto;
+    bottom: calc(clamp(14px, 3vw, 34px) + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 .scene-hud[aria-hidden='true'] {
@@ -57,15 +55,16 @@ html[data-scroll-shim='on'] .app-shell canvas {
 .scene-hud__kicker {
   font-family: 'Mulish Variable', system-ui, sans-serif;
   font-size: 0.92rem;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: 0.005em;
-  color: rgba(176, 230, 199, 0.95);
+  color: #e8c987;
 }
 
 .scene-hud__name {
   font-family: 'Cormorant Garamond Variable', serif;
-  font-size: clamp(2.1rem, 4.6vw, 3.4rem);
+  font-size: clamp(2.1rem, 4vw, 3.5rem);
   font-weight: 700;
+  letter-spacing: -0.012em;
   line-height: 0.92;
   color: #fff6e2;
 }
@@ -84,8 +83,8 @@ html[data-scroll-shim='on'] .app-shell canvas {
   max-width: min(86vw, 560px);
   padding: 0.6rem 1.1rem;
   border-radius: 999px;
-  background: rgba(6, 24, 17, 0.62);
-  border: 1px solid rgba(255, 244, 222, 0.16);
+  background: rgba(24, 14, 20, 0.72);
+  border: 1px solid rgba(232, 201, 135, 0.28);
   backdrop-filter: blur(8px);
   color: rgba(255, 244, 222, 0.92);
   font-size: 0.8rem;
@@ -96,31 +95,47 @@ html[data-scroll-shim='on'] .app-shell canvas {
   pointer-events: none;
 }
 
-/* Floating "how to play" button to reopen the intro. */
-.help-btn {
+/* Full screen and "how to play", in the bottom right corner. */
+.corner-actions {
   position: fixed;
   right: calc(clamp(14px, 3vw, 28px) + env(safe-area-inset-right, 0px));
   bottom: calc(clamp(14px, 3vw, 28px) + env(safe-area-inset-bottom, 0px));
   z-index: 20;
-  width: 42px;
-  height: 42px;
+  display: flex;
+  gap: 0.6rem;
+}
+
+.corner-btn {
   display: grid;
   place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid rgba(232, 201, 135, 0.28);
   border-radius: 999px;
-  border: 1px solid rgba(255, 244, 222, 0.22);
-  background: rgba(6, 24, 17, 0.7);
+  background: rgba(24, 14, 20, 0.72);
   color: #fff4de;
-  font-family: 'Cormorant Garamond Variable', serif;
-  font-size: 1.35rem;
-  font-weight: 700;
   cursor: pointer;
+  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   transition: transform 0.18s ease, background 0.18s ease;
 }
 
-.help-btn:hover {
+.corner-btn--help {
+  font-size: 1.15rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.corner-btn:hover {
   transform: translateY(-2px);
-  background: rgba(10, 38, 27, 0.85);
+  border-color: rgba(232, 201, 135, 0.6);
+  background: rgba(48, 29, 38, 0.92);
+}
+
+/* Every pill button gives a little when pressed. */
+:where(.corner-btn, .top-btn, .intro__btn, .text-view__back, .card-link-row a):active {
+  transform: scale(0.97);
 }
 
 /* Clickable link(s) anchored to the bottom of a focused card (drei Html). */
@@ -174,7 +189,7 @@ html[data-scroll-shim='on'] .app-shell canvas {
   position: relative;
   padding: 0.5rem 1rem;
   border-radius: 999px;
-  background: rgba(6, 24, 17, 0.8);
+  background: rgba(24, 14, 20, 0.86);
   border: 1px solid rgba(243, 197, 107, 0.75);
   box-shadow: 0 0 18px rgba(243, 197, 107, 0.28), 0 8px 22px rgba(0, 0, 0, 0.45);
   -webkit-backdrop-filter: blur(8px);
@@ -212,7 +227,7 @@ html[data-scroll-shim='on'] .app-shell canvas {
 
 .deal-cue:hover .deal-cue__label {
   transform: translateY(-2px);
-  background: rgba(12, 40, 28, 0.9);
+  background: rgba(48, 29, 38, 0.92);
 }
 
 .deal-cue:focus-visible {
@@ -283,6 +298,7 @@ html[data-scroll-shim='on'] .app-shell canvas {
 }
 
 .rotate-tip button {
+  position: relative;
   display: grid;
   place-items: center;
   width: 26px;
@@ -291,8 +307,19 @@ html[data-scroll-shim='on'] .app-shell canvas {
   border-radius: 999px;
   background: rgba(255, 244, 222, 0.14);
   color: #ffe9bd;
-  font-size: 0.75rem;
   cursor: pointer;
+}
+
+.rotate-tip button svg {
+  width: 14px;
+}
+
+/* A finger-sized target around the small button. */
+.rotate-tip button::after {
+  content: '';
+  position: absolute;
+  width: 44px;
+  height: 44px;
 }
 
 @keyframes rotate-tip-spin {
@@ -328,7 +355,7 @@ dialog.text-view {
 
 dialog.intro::backdrop,
 dialog.text-view::backdrop {
-  background: radial-gradient(circle at 50% 38%, rgba(4, 22, 15, 0.72), rgba(2, 7, 5, 0.88));
+  background: radial-gradient(circle at 50% 38%, rgba(18, 11, 18, 0.5), rgba(8, 4, 8, 0.78));
   -webkit-backdrop-filter: blur(7px);
   backdrop-filter: blur(7px);
   animation: intro-fade 0.4s ease both;
@@ -347,8 +374,8 @@ dialog.text-view :focus-visible {
   position: relative;
   width: min(440px, calc(100vw - 40px));
   padding: clamp(26px, 4vw, 40px);
-  border-radius: 22px;
-  background: linear-gradient(180deg, #fffaf0 0%, #f1e3c9 100%);
+  border-radius: 18px;
+  background: linear-gradient(180deg, #fffdf8 0%, #f6eedf 100%);
   border: 1px solid rgba(255, 255, 255, 0.6);
   box-shadow: 0 40px 110px rgba(0, 0, 0, 0.55);
   color: #1a2128;
@@ -356,17 +383,17 @@ dialog.text-view :focus-visible {
 }
 
 .intro__kicker {
-  font-size: 0.66rem;
+  margin: 0 0 0.3rem;
+  color: #8a5a1c;
+  font-size: 0.92rem;
   font-weight: 800;
-  letter-spacing: 0.22em;
-  text-transform: uppercase;
-  color: #9a7b2e;
+  letter-spacing: 0.005em;
 }
 
 .intro__title {
   margin: 0 0 0.1rem;
   font-family: 'Cormorant Garamond Variable', serif;
-  font-size: clamp(2.7rem, 8vw, 4rem);
+  font-size: clamp(2.6rem, 8vw, 3.6rem);
   font-weight: 700;
   line-height: 1;
   color: #16202a;
@@ -409,7 +436,7 @@ dialog.text-view :focus-visible {
 .intro__rotate {
   display: none;
   margin: -0.4rem 0 1.1rem;
-  color: #8a6d2f;
+  color: #7a5f24;
   font-size: 0.88rem;
   font-weight: 700;
 }
@@ -475,8 +502,8 @@ dialog.text-view :focus-visible {
   gap: 0.45rem;
   padding: 0.6rem 1rem;
   border-radius: 999px;
-  border: 1px solid rgba(255, 244, 222, 0.22);
-  background: rgba(6, 24, 17, 0.7);
+  border: 1px solid rgba(232, 201, 135, 0.28);
+  background: rgba(24, 14, 20, 0.72);
   color: #fff4de;
   font-size: 0.85rem;
   font-weight: 800;
@@ -490,7 +517,8 @@ dialog.text-view :focus-visible {
 
 .top-btn:hover {
   transform: translateY(-2px);
-  background: rgba(10, 38, 27, 0.85);
+  border-color: rgba(232, 201, 135, 0.6);
+  background: rgba(48, 29, 38, 0.92);
 }
 
 .top-btn__short {
@@ -521,8 +549,7 @@ dialog.text-view {
   align-items: flex-start;
   justify-content: space-between;
   gap: 1rem;
-  padding: 22px 28px 16px;
-  border-bottom: 1px solid rgba(22, 32, 42, 0.1);
+  padding: 22px 28px 12px;
 }
 
 .text-view__kicker {
@@ -553,7 +580,6 @@ dialog.text-view {
   border-radius: 999px;
   background: rgba(22, 32, 42, 0.08);
   color: #16202a;
-  font-size: 1rem;
   cursor: pointer;
   transition: background 0.16s ease;
 }
@@ -562,8 +588,55 @@ dialog.text-view {
   background: rgba(22, 32, 42, 0.16);
 }
 
+/* Section links: one row, scrolling sideways where they don't all fit. */
+.text-view__nav {
+  position: relative;
+  flex: none;
+  display: flex;
+  gap: 0.15rem;
+  padding: 0 20px 10px;
+  overflow-x: auto;
+  border-bottom: 1px solid rgba(22, 32, 42, 0.12);
+  scrollbar-width: none;
+}
+
+.text-view__nav::-webkit-scrollbar {
+  display: none;
+}
+
+.text-view__nav button {
+  flex: none;
+  min-height: 36px;
+  padding: 0.3rem 0.6rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: #45525f;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.text-view__nav button:hover {
+  background: rgba(22, 32, 42, 0.07);
+  color: #16202a;
+}
+
+.text-view__nav button[aria-current] {
+  background: #16202a;
+  color: #fff6e2;
+}
+
+/* Inside the row, so the row's own scrolling doesn't clip it. */
+.text-view__nav button:focus-visible {
+  outline-offset: -2px;
+}
+
 .text-view__body {
   flex: 1;
+  scrollbar-color: rgba(22, 32, 42, 0.3) transparent;
+  scrollbar-width: thin;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 6px 28px 28px;
@@ -595,7 +668,7 @@ dialog.text-view {
 
 /* ---------- Portfolio sections (text view + screen-reader copy) ---------- */
 .pt-section {
-  padding: 22px 0 6px;
+  padding: 26px 0 22px;
 }
 
 .pt-section + .pt-section {
@@ -612,7 +685,8 @@ dialog.text-view {
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  margin: 0 0 0.7rem;
+  margin: 0 0 1rem;
+  scroll-margin-top: 22px;
   color: var(--ink);
   font-size: 1.05rem;
   font-weight: 900;
@@ -640,18 +714,34 @@ dialog.text-view {
 }
 
 .pt-group + .pt-group {
-  margin-top: 1rem;
+  margin-top: 1.4rem;
 }
 
 .pt-group__heading {
   display: flex;
   align-items: flex-start;
   gap: 0.6rem;
-  margin: 0 0 0.3rem;
-  color: var(--ink);
-  font-size: 1rem;
+  margin: 0 0 0.4rem;
+  color: #16202a;
+  font-size: 1.05rem;
   font-weight: 800;
   line-height: 1.35;
+}
+
+/* The name, with its dates across from it (or below, when there's no room). */
+.pt-group__name {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 1rem;
+}
+
+.pt-group__dates {
+  color: #56616c;
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.6;
 }
 
 /* A job's or school's logo, in a fixed-width slot so the headings line up. */
@@ -798,16 +888,8 @@ dialog.text-view {
 
 /* ---------- Small screens: larger, easier-to-read text ---------- */
 @media (max-width: 700px) {
-  .scene-hud {
-    padding: 0.6rem 0.9rem 0.7rem;
-  }
-
   .scene-hud__kicker {
     font-size: 1rem;
-  }
-
-  .scene-hud__name {
-    font-size: clamp(2rem, 9vw, 2.8rem);
   }
 
   .scene-hint {
@@ -819,6 +901,15 @@ dialog.text-view {
     bottom: calc(72px + env(safe-area-inset-bottom, 0px));
   }
 
+  /* While a card is up, down beside those buttons instead, clear of its text. */
+  .scene-hint--reading {
+    left: calc(14px + env(safe-area-inset-left, 0px));
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    transform: none;
+    padding: 0.6rem 1rem;
+    font-size: 0.85rem;
+  }
+
   .rotate-tip {
     bottom: calc(150px + env(safe-area-inset-bottom, 0px));
   }
@@ -826,12 +917,6 @@ dialog.text-view {
   .card-link-row a {
     padding: 0.8rem 1.5rem;
     font-size: 1.05rem;
-  }
-
-  .help-btn {
-    width: 48px;
-    height: 48px;
-    font-size: 1.5rem;
   }
 
   .intro__steps li {
@@ -863,7 +948,15 @@ dialog.text-view {
   }
 
   .text-view__header {
-    padding: calc(16px + env(safe-area-inset-top, 0px)) 20px 12px;
+    padding: calc(16px + env(safe-area-inset-top, 0px)) 20px 10px;
+  }
+
+  .text-view__nav {
+    padding-inline: 12px;
+  }
+
+  .text-view__nav button {
+    min-height: 40px;
   }
 
   .text-view__body {
@@ -876,33 +969,6 @@ dialog.text-view {
     width: min(240px, 70%);
     margin: 0 0 14px;
   }
-}
-
-/* Full-screen toggle, shown only where the Fullscreen API exists. */
-.fullscreen-btn {
-  position: fixed;
-  right: calc(clamp(14px, 3vw, 28px) + 52px + env(safe-area-inset-right, 0px));
-  bottom: calc(clamp(14px, 3vw, 28px) + env(safe-area-inset-bottom, 0px));
-  z-index: 20;
-  width: 42px;
-  height: 42px;
-  display: grid;
-  place-items: center;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 244, 222, 0.22);
-  background: rgba(6, 24, 17, 0.7);
-  color: #fff4de;
-  font-size: 1.1rem;
-  line-height: 1;
-  cursor: pointer;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  transition: transform 0.18s ease, background 0.18s ease;
-}
-
-.fullscreen-btn:hover {
-  transform: translateY(-2px);
-  background: rgba(10, 38, 27, 0.85);
 }
 
 /* "Swipe up for full screen" — shown on iPhone browsers, which have no
@@ -964,11 +1030,8 @@ dialog.text-view {
    collapses to the smallest thing that still reads. */
 @media (orientation: landscape) and (max-height: 460px) {
   .scene-hud {
-    top: calc(8px + env(safe-area-inset-top, 0px));
     left: calc(10px + env(safe-area-inset-left, 0px));
     gap: 0;
-    padding: 0.3rem 0.6rem 0.35rem;
-    border-radius: 11px;
   }
 
   .scene-hud__kicker {
@@ -976,7 +1039,6 @@ dialog.text-view {
   }
 
   .scene-hud__name {
-    font-size: 1.25rem;
     line-height: 1.05;
   }
 
@@ -986,19 +1048,15 @@ dialog.text-view {
     font-size: 0.72rem;
   }
 
-  .help-btn {
+  .corner-actions {
     right: calc(8px + env(safe-area-inset-right, 0px));
     bottom: calc(6px + env(safe-area-inset-bottom, 0px));
-    width: 32px;
-    height: 32px;
-    font-size: 1.05rem;
+    gap: 0.4rem;
   }
 
-  .fullscreen-btn {
-    right: calc(46px + env(safe-area-inset-right, 0px));
-    bottom: calc(6px + env(safe-area-inset-bottom, 0px));
-    width: 32px;
-    height: 32px;
+  .corner-btn {
+    width: 36px;
+    height: 36px;
   }
 
   .swipe-tip {
@@ -1030,7 +1088,11 @@ dialog.text-view {
 
   .text-view__header {
     align-items: center;
-    padding: 10px 20px 8px;
+    padding: 10px 20px 4px;
+  }
+
+  .text-view__nav {
+    padding: 0 12px 6px;
   }
 
   .text-view__kicker {

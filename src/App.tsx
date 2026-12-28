@@ -11,7 +11,9 @@ import {
   isStandalone,
   needsScrollShim,
   toggleFullscreen,
+  tapOrClick,
 } from './three/display'
+import { CloseIcon, ContactIcon, ExpandIcon, ListIcon, ShrinkIcon } from './components/Icons'
 import { IntroDialog } from './components/IntroDialog'
 import { PortfolioSections } from './components/PortfolioText'
 import { StageBoundary } from './components/StageBoundary'
@@ -25,40 +27,21 @@ import './ui.css'
 // font or a picture in later the way HTML does, so the table also waits for
 // Mulish and the logos.
 const Stage = lazy(() =>
-  Promise.all([import('./three/Stage'), canvasFontsReady(), logosReady()]).then(([stage]) => stage),
+  Promise.all([import('./three/load').then((table) => table.loadStage()), canvasFontsReady(), logosReady()]).then(
+    ([stage]) => stage,
+  ),
 )
 
 const DEAL_CUES = ['Deal the flop', 'Deal the turn', 'Deal the river']
 
-function ListIcon() {
-  return (
-    <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false">
-      <path
-        d="M7 5h10M7 10h10M7 15h10M3 5h.01M3 10h.01M3 15h.01"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-    </svg>
-  )
-}
-
-function ContactIcon() {
-  return (
-    <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false">
-      <g fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="2.5" y="4.5" width="15" height="11" rx="2" />
-        <path d="M3.5 6l6.5 5 6.5-5" />
-      </g>
-    </svg>
-  )
-}
-
 function App() {
   const [reducedMotion] = useState(motionOff)
   const [webgl] = useState(hasWebGL)
-  const [dealt, setDealt] = useState(false)
+  // The deal begins once the welcome card is closed and the table is on screen,
+  // whichever comes last, so a slow download never skips the opening zoom.
+  const [started, setStarted] = useState(false)
+  const [tableDrawn, setTableDrawn] = useState(false)
+  const dealt = started && tableDrawn
   // The one hand/community card currently lifted to the camera (null = none).
   const [focusedKey, setFocusedKey] = useState<string | null>(null)
   // Rounds of betting so far: pre-flop once the hands are dealt, then one for
@@ -142,15 +125,20 @@ function App() {
   }, [focusedKey, overlayOpen, canPutBack])
 
   const closeIntro = () => {
-    // The deal begins only once the visitor closes the welcome card.
-    if (intro === 'welcome') {
-      setDealt(true)
-      // Pre-flop: everyone bets as the last hole card lands.
-      window.setTimeout(() => setBetStage(1), 2400)
-      window.setTimeout(() => setCueReady(true), 3600)
-    }
+    setStarted(true)
     setIntro(null)
   }
+
+  useEffect(() => {
+    if (!dealt) return
+    // Pre-flop: everyone bets as the last hole card lands.
+    const bets = window.setTimeout(() => setBetStage(1), 2400)
+    const cue = window.setTimeout(() => setCueReady(true), 3600)
+    return () => {
+      window.clearTimeout(bets)
+      window.clearTimeout(cue)
+    }
+  }, [dealt])
 
   const openTextView = () => {
     if (intro) closeIntro()
@@ -182,15 +170,16 @@ function App() {
     }, 2050)
   }
 
+  const press = tapOrClick()
   const boardLabel = focusedKey
-    ? 'Click the card again to put it back'
+    ? `${press} anywhere to put it back`
     : revealStage === 0
-      ? 'Click a name or hand to look · press the deck to deal the flop'
+      ? `${press} a name or hand to look · press the deck to deal the flop`
       : revealStage === 1
         ? 'Press the deck for the turn'
         : revealStage === 2
           ? 'Press the deck for the river'
-          : 'Click any card to look'
+          : `${press} any card to look`
 
   // Point at the deck whenever another street can be dealt: hidden while one is
   // still playing out (the chips move first) and while a card is being read.
@@ -228,6 +217,7 @@ function App() {
               revealStage={revealStage}
               dealCue={dealCue}
               ambient={!overlayOpen}
+              onDrawn={() => setTableDrawn(true)}
               onToggle={handleToggle}
               onSelectSeat={handleSeatSelect}
               onDeckPress={handleDeckPress}
@@ -269,7 +259,7 @@ function App() {
       )}
 
       {webgl && (
-        <p className="scene-hint" aria-live="polite">
+        <p className={`scene-hint${focusedKey ? ' scene-hint--reading' : ''}`} aria-live="polite">
           {boardLabel}
         </p>
       )}
@@ -285,31 +275,33 @@ function App() {
             aria-label="Dismiss"
             onClick={() => setRotateTipDismissed(true)}
           >
-            ✕
+            <CloseIcon />
           </button>
         </div>
       )}
 
-      {fsAvailable && (
+      <div className="corner-actions">
+        {fsAvailable && (
+          <button
+            className="corner-btn"
+            type="button"
+            onClick={() => void toggleFullscreen()}
+            aria-label={fullscreen ? 'Exit full screen' : 'Enter full screen'}
+            title={fullscreen ? 'Exit full screen' : 'Full screen'}
+          >
+            {fullscreen ? <ShrinkIcon /> : <ExpandIcon />}
+          </button>
+        )}
         <button
-          className="fullscreen-btn"
+          className="corner-btn corner-btn--help"
           type="button"
-          onClick={() => void toggleFullscreen()}
-          aria-label={fullscreen ? 'Exit full screen' : 'Enter full screen'}
-          title={fullscreen ? 'Exit full screen' : 'Full screen'}
+          onClick={() => setIntro('help')}
+          aria-label="How to play"
+          title="How to play"
         >
-          {fullscreen ? '✕' : '⛶'}
+          ?
         </button>
-      )}
-
-      <button
-        className="help-btn"
-        type="button"
-        onClick={() => setIntro('help')}
-        aria-label="How to play"
-      >
-        ?
-      </button>
+      </div>
 
       {scrollShim && !chromeHidden && !intro && !focusedKey && (
         <div className="swipe-tip" role="note">

@@ -1,15 +1,17 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { CATEGORY_LABELS, DIFFICULTIES, QUESTIONS, type Category, type Difficulty, type Question } from './questions'
+import { SlideRule } from './SlideRule'
 import { formatNumber, numberInWords, parseGuess } from './numbers'
 import { averageWidth, emptyStats, hitRate, loadStats, record, saveStats, type Mode, type Tally } from './stats'
+import '@fontsource-variable/archivo/wdth.css'
 import './estimathon.css'
 
 const CATEGORIES = Object.keys(CATEGORY_LABELS) as Category[]
 const TIMERS = [0, 30, 60, 120]
 
-const MODES: { id: Mode; title: string; blurb: string }[] = [
-  { id: 'interval', title: 'Estimathon', blurb: 'A low and a high guess' },
-  { id: 'single', title: 'Fermi', blurb: 'One guess, scored by how far off' },
+const MODES: { id: Mode; title: string }[] = [
+  { id: 'interval', title: 'Estimathon' },
+  { id: 'single', title: 'Fermi' },
 ]
 
 /** In Fermi mode, a guess within this many times of the answer counts as close. */
@@ -34,7 +36,9 @@ interface Result {
 }
 
 const percent = (r: number | null) => (r === null ? '—' : `${Math.round(r * 100)}%`)
-const times = (r: number | null) => (r === null ? '—' : `×${r.toFixed(2)}`)
+/** A ratio, with decimals only while they mean something: ×1.45, ×12.5, ×100,000. */
+const ratioText = (r: number) => `×${formatNumber(Number(r.toFixed(r < 10 ? 2 : r < 100 ? 1 : 0)))}`
+const times = (r: number | null) => (r === null ? '—' : ratioText(r))
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 const capitalise = (s: string) => s[0].toUpperCase() + s.slice(1)
 /** How many times off a guess is: 1 is exact, 2 is double or half. */
@@ -66,7 +70,7 @@ function verdict(mode: Mode, result: Result, answer: number) {
     if (result.guess === null) return 'Time’s up, with no guess in.'
     const off = timesOff(result.guess, answer)
     if (off < 1.005) return 'Spot on!'
-    return `You landed ×${off.toFixed(2)} ${result.guess < answer ? 'too low' : 'too high'}${off <= CLOSE ? ': close!' : '.'}${late}`
+    return `You landed ${ratioText(off)} ${result.guess < answer ? 'too low' : 'too high'}${off <= CLOSE ? ': close!' : '.'}${late}`
   }
   if (result.hit) return 'Hit: the answer is inside your interval.'
   if (result.low === null || result.high === null) return 'Time’s up, with no interval in.'
@@ -91,6 +95,7 @@ export default function EstimathonPage() {
 
   const firstRef = useRef<HTMLInputElement>(null)
   const nextRef = useRef<HTMLButtonElement>(null)
+  const cardRef = useRef<HTMLElement>(null)
   const focusFirst = useRef(false)
 
   const filtered = useMemo(
@@ -106,8 +111,13 @@ export default function EstimathonPage() {
   useEffect(() => {
     const title = document.title
     document.title = 'Estimathon practice | Nikhil Kolli'
+    // The page is light where the rest of the site is dark, browser bars included.
+    const theme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+    const themeColor = theme?.content
+    if (theme) theme.content = '#e6ecf2'
     return () => {
       document.title = title
+      if (theme && themeColor) theme.content = themeColor
     }
   }, [])
 
@@ -134,7 +144,11 @@ export default function EstimathonPage() {
   }, [questionId, result])
 
   useEffect(() => {
-    if (result) nextRef.current?.focus()
+    if (!result) return
+    // The Next button takes Reveal's place, so bring the whole card into view
+    // rather than just the button.
+    nextRef.current?.focus({ preventScroll: true })
+    cardRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   }, [result])
 
   const reveal = (timedOut: boolean) => {
@@ -254,6 +268,16 @@ export default function EstimathonPage() {
   const hitLabel = single ? `Within ×${CLOSE}` : 'Hit rate'
   const widthLabel = single ? 'Average miss' : 'Average width'
 
+  // Only categories with something to show; ten rows of zeros say nothing.
+  const practised = CATEGORIES.filter((c) => stats.byCategory[c]?.attempts)
+
+  // What's typed so far, for the rule: anything that reads as a number above zero.
+  const typed = single ? [{ label: 'You', raw: guess }] : [{ label: 'Low', raw: low }, { label: 'High', raw: high }]
+  const marks = typed.flatMap(({ label, raw }) => {
+    const value = parseGuess(raw)
+    return value && value > 0 ? [{ label, value }] : []
+  })
+
   const statRow = (label: string, t: Tally | undefined) => (
     <tr key={label}>
       <th scope="row">{label}</th>
@@ -268,12 +292,13 @@ export default function EstimathonPage() {
       <span>{label}</span>
       <input
         ref={first ? firstRef : undefined}
+        enterKeyHint="go"
         value={value}
         onChange={(e) => set(e.target.value)}
         readOnly={!!result}
         autoComplete="off"
         spellCheck={false}
-        aria-describedby="est-hint"
+        aria-describedby={result ? undefined : 'est-hint'}
         aria-invalid={!!error}
       />
     </label>
@@ -281,34 +306,25 @@ export default function EstimathonPage() {
 
   return (
     <div className="est">
-      <div className="est__wrap">
-        <header className="est__header">
-          <a className="est__back" href={import.meta.env.BASE_URL}>
-            ← Back to the table
-          </a>
-          <h1 className="est__title">Estimathon practice</h1>
-          <p className="est__lede">
-            {single
-              ? 'One guess per question, scored by how many times off it is: ×1 is exact, and anything within ×2 is close. No looking things up, just napkin math.'
-              : 'Give a low and a high guess for each question. It counts when the true answer lands inside, and the tighter the interval, the better.'}
-          </p>
-        </header>
-
+      <header className="est__bar">
+        <a className="est__back" href={import.meta.env.BASE_URL}>
+          ← Back to the table
+        </a>
+        <h1 className="est__title">Estimathon practice</h1>
         <fieldset className="est__modes">
           <legend className="est__sr">Game mode</legend>
           {MODES.map((m) => (
             <label key={m.id} className="est__mode">
               <input type="radio" name="est-mode" value={m.id} checked={mode === m.id} onChange={() => changeMode(m.id)} />
-              <span>
-                <strong>{m.title}</strong>
-                <small>{m.blurb}</small>
-              </span>
+              <span>{m.title}</span>
             </label>
           ))}
         </fieldset>
+      </header>
 
+      <main>
         <section className="est__filters" aria-label="Question options">
-          <label className="est__field">
+          <label className="est__pick">
             <span>Category</span>
             <select value={category} onChange={(e) => changeFilter(e.target.value as Category | 'all', difficulty)}>
               <option value="all">All categories</option>
@@ -319,7 +335,7 @@ export default function EstimathonPage() {
               ))}
             </select>
           </label>
-          <label className="est__field">
+          <label className="est__pick">
             <span>Difficulty</span>
             <select value={difficulty} onChange={(e) => changeFilter(category, e.target.value as Difficulty | 'all')}>
               <option value="all">Any difficulty</option>
@@ -330,7 +346,7 @@ export default function EstimathonPage() {
               ))}
             </select>
           </label>
-          <label className="est__field">
+          <label className="est__pick">
             <span>Timer</span>
             <select value={timer} onChange={(e) => changeTimer(Number(e.target.value))}>
               {TIMERS.map((t) => (
@@ -340,160 +356,180 @@ export default function EstimathonPage() {
               ))}
             </select>
           </label>
-          <button type="button" className="est__btn est__btn--ghost" onClick={random} disabled={!filtered.length}>
+          <button type="button" className="est__btn est__btn--quiet" onClick={random} disabled={!filtered.length}>
             Random question
           </button>
         </section>
 
         {question ? (
-          <article className="est__card" aria-labelledby="est-prompt">
-            <div className="est__meta">
-              <span className="est__tag">{CATEGORY_LABELS[question.category]}</span>
-              <span className={`est__tag est__tag--${question.difficulty}`}>{capitalise(question.difficulty)}</span>
-              <span className="est__count">
-                {index + 1} of {filtered.length}
-              </span>
-              {remaining !== null && (
-                <span className={`est__timer${remaining <= 10 ? ' est__timer--low' : ''}`} role="timer" aria-label="Time left">
-                  {clock(remaining)}
+          <article ref={cardRef} className="est__question" aria-labelledby="est-prompt">
+            <div className="est__ask">
+              <p className="est__meta">
+                <span>
+                  {CATEGORY_LABELS[question.category]}, {question.difficulty}
                 </span>
-              )}
-            </div>
-            <h2 id="est-prompt" className="est__prompt">
-              {question.prompt}
-            </h2>
-            <p className="est__unit">Answer in {question.unit}</p>
+                <span className="est__count">
+                  {index + 1} of {filtered.length}
+                </span>
+                {remaining !== null && (
+                  <span className={`est__timer${remaining <= 10 ? ' est__timer--low' : ''}`} role="timer" aria-label="Time left">
+                    {clock(remaining)}
+                  </span>
+                )}
+              </p>
+              <h2 id="est-prompt" className="est__prompt">
+                {question.prompt}
+              </h2>
 
-            <form className={`est__form${single ? ' est__form--single' : ''}`} onSubmit={submit} noValidate>
-              {single ? (
-                input('Your guess', guess, setGuess, true)
-              ) : (
-                <>
-                  {input('Low guess', low, setLow, true)}
-                  {input('High guess', high, setHigh, false)}
-                </>
-              )}
-              {!result && (
-                <button type="submit" className="est__btn">
-                  {single ? 'Lock it in' : 'Reveal'}
-                </button>
-              )}
-            </form>
-            <p id="est-hint" className={error ? 'est__error' : 'est__hint'} role={error ? 'alert' : undefined}>
-              {error ?? 'Type 2500000, 2,500,000, 2.5e6, 2.5m or 2.5 million. Enter submits.'}
-            </p>
-
-            <div aria-live="polite">
-              {result && (
-                <section className="est__result" aria-label="Answer">
-                  <p className={`est__verdict est__verdict--${result.hit ? 'hit' : 'miss'}`}>{verdict(mode, result, question.answer)}</p>
-                  <dl className="est__facts">
-                    <div>
-                      <dt>True answer</dt>
-                      <dd>
-                        <Amount n={question.answer} unit={question.unit} />
-                      </dd>
-                    </div>
-                    {result.guess !== null && (
-                      <div>
-                        <dt>Your guess</dt>
-                        <dd>{formatNumber(result.guess)}</dd>
-                      </div>
-                    )}
-                    {off !== null && (
-                      <div>
-                        <dt>How far off</dt>
-                        <dd>
-                          {times(off)} <span className="est__words">(×1 is exact; lower is better)</span>
-                        </dd>
-                      </div>
-                    )}
-                    {result.low !== null && result.high !== null && (
-                      <div>
-                        <dt>Your interval</dt>
-                        <dd>
-                          {formatNumber(result.low)} to {formatNumber(result.high)}
-                        </dd>
-                      </div>
-                    )}
-                    {ratio !== null && (
-                      <div>
-                        <dt>Width (high ÷ low)</dt>
-                        <dd>
-                          {times(ratio)} <span className="est__words">(scores as {Math.floor(ratio)} in Estimathon)</span>
-                        </dd>
-                      </div>
-                    )}
-                    <div>
-                      <dt>Source</dt>
-                      <dd>{question.answerSource}</dd>
-                    </div>
-                  </dl>
-
-                  <h3 className="est__guide-title">Napkin math</h3>
-                  <ol className="est__guide">
-                    {question.guide.map((g) => (
-                      <li key={g.step}>
-                        <strong>{g.step}</strong>
-                        <span>{g.source}</span>
-                      </li>
-                    ))}
-                  </ol>
-
-                  <button ref={nextRef} type="button" className="est__btn" onClick={next}>
+              <form className={`est__form${single ? ' est__form--single' : ''}`} onSubmit={submit} noValidate>
+                {single ? (
+                  input('Your guess', guess, setGuess, true)
+                ) : (
+                  <>
+                    {input('Low guess', low, setLow, true)}
+                    {input('High guess', high, setHigh, false)}
+                  </>
+                )}
+                {result ? (
+                  <button key="next" ref={nextRef} type="button" className="est__btn" onClick={next}>
                     Next question
                   </button>
+                ) : (
+                  <button key="reveal" type="submit" className="est__btn">
+                    {single ? 'Lock it in' : 'Reveal'}
+                  </button>
+                )}
+              </form>
+              {!result && (
+                <p id="est-hint" className={error ? 'est__error' : 'est__hint'} role={error ? 'alert' : undefined}>
+                  {error ?? (
+                    <>
+                      Answer in <strong>{question.unit}</strong>. You can type 2,500,000 or 2.5m or 2.5e6.
+                    </>
+                  )}
+                </p>
+              )}
+            </div>
+
+            <SlideRule
+              marks={marks}
+              interval={!single}
+              answer={result ? question.answer : null}
+              glass={single ? CLOSE : null}
+            />
+
+            <div className="est__below" aria-live="polite">
+              {result ? (
+                <section key={question.id} className="est__result" aria-label="Answer">
+                  <div>
+                    <p className={`est__verdict est__verdict--${result.hit ? 'hit' : 'miss'}`}>
+                      {verdict(mode, result, question.answer)}
+                    </p>
+                    <p className="est__answer">
+                      <span className="est__sr">True answer: </span>
+                      <Amount n={question.answer} unit={question.unit} />
+                    </p>
+                    <dl className="est__facts">
+                      {result.guess !== null && (
+                        <div>
+                          <dt>Your guess</dt>
+                          <dd>{formatNumber(result.guess)}</dd>
+                        </div>
+                      )}
+                      {off !== null && (
+                        <div>
+                          <dt>How far off</dt>
+                          <dd>{times(off)}, where ×1 is exact</dd>
+                        </div>
+                      )}
+                      {result.low !== null && result.high !== null && (
+                        <div>
+                          <dt>Your interval</dt>
+                          <dd>
+                            {formatNumber(result.low)} to {formatNumber(result.high)}
+                          </dd>
+                        </div>
+                      )}
+                      {ratio !== null && (
+                        <div>
+                          <dt>Width (high ÷ low)</dt>
+                          <dd>
+                            {times(ratio)}, scores as {formatNumber(Math.floor(ratio))} in Estimathon
+                          </dd>
+                        </div>
+                      )}
+                      <div>
+                        <dt>Source</dt>
+                        <dd>{question.answerSource}</dd>
+                      </div>
+                    </dl>
+                  </div>
+                  <div>
+                    <h3 className="est__guide-title">Napkin math</h3>
+                    <ol className="est__guide">
+                      {question.guide.map((g) => (
+                        <li key={g.step}>
+                          <strong>{g.step}</strong>
+                          <span>{g.source}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
                 </section>
+              ) : (
+                <p className="est__how">
+                  {single
+                    ? `Make one guess. You’re scored by how many times off it is: ×1 is exact, and anything within ×${CLOSE} is close. No looking things up.`
+                    : 'Give a low and a high guess. You score a hit when the true answer lands between them, and the tighter the interval, the better.'}
+                </p>
               )}
             </div>
           </article>
         ) : (
-          <p className="est__card est__empty">No questions match those filters yet.</p>
+          <p className="est__empty">No questions match those filters. Pick another category or difficulty.</p>
         )}
 
         <section className="est__stats" aria-labelledby="est-stats-title">
           <div className="est__stats-head">
             <h2 id="est-stats-title">Your {single ? 'Fermi' : 'Estimathon'} progress</h2>
-            <button type="button" className="est__btn est__btn--ghost" onClick={resetStats} disabled={!stats.total.attempts}>
-              Reset
-            </button>
+            {stats.total.attempts > 0 && (
+              <button type="button" className="est__btn est__btn--quiet" onClick={resetStats}>
+                Reset progress
+              </button>
+            )}
           </div>
-          <div className="est__tiles">
-            <div className="est__tile">
-              <span>Answered</span>
-              <strong>{stats.total.attempts}</strong>
-            </div>
-            <div className="est__tile">
-              <span>{hitLabel}</span>
-              <strong>{percent(hitRate(stats.total))}</strong>
-            </div>
-            <div className="est__tile">
-              <span>{widthLabel}</span>
-              <strong>{times(averageWidth(stats.total))}</strong>
-            </div>
-          </div>
-          <div className="est__table-wrap">
-            <table className="est__table">
-              <caption className="est__sr">Progress by category</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Category</th>
-                  <th scope="col">Answered</th>
-                  <th scope="col">{hitLabel}</th>
-                  <th scope="col">{single ? 'Avg. miss' : 'Avg. width'}</th>
-                </tr>
-              </thead>
-              <tbody>{CATEGORIES.map((c) => statRow(CATEGORY_LABELS[c], stats.byCategory[c]))}</tbody>
-            </table>
-          </div>
-          <p className="est__note">
-            {single
-              ? 'Average miss is the geometric mean of how many times off each guess was, so one wild guess doesn’t swamp the rest.'
-              : 'Average width is the geometric mean of high ÷ low, so one very wide interval doesn’t swamp the rest.'}{' '}
-            Each mode keeps its own progress, saved in this browser only.
-          </p>
+          {stats.total.attempts > 0 ? (
+            <>
+              <div className="est__table-wrap">
+                <table className="est__table">
+                  <caption className="est__sr">Progress by category</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Category</th>
+                      <th scope="col">Answered</th>
+                      <th scope="col">{hitLabel}</th>
+                      <th scope="col">{widthLabel}</th>
+                    </tr>
+                  </thead>
+                  <tbody>{practised.map((c) => statRow(CATEGORY_LABELS[c], stats.byCategory[c]))}</tbody>
+                  <tfoot>{statRow('Overall', stats.total)}</tfoot>
+                </table>
+              </div>
+              <p className="est__note">
+                {single
+                  ? 'Average miss is the geometric mean of how many times off each guess was, so one wild guess doesn’t swamp the rest.'
+                  : 'Average width is the geometric mean of high ÷ low, so one very wide interval doesn’t swamp the rest.'}{' '}
+                Each mode keeps its own progress, saved in this browser only.
+              </p>
+            </>
+          ) : (
+            <p className="est__note">
+              Answer a question and your {single ? 'average miss' : 'hit rate'} shows up here, by category. It’s saved in this
+              browser only.
+            </p>
+          )}
         </section>
-      </div>
+      </main>
     </div>
   )
 }

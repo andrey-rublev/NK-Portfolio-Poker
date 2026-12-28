@@ -1,15 +1,12 @@
 import type { CSSProperties } from 'react'
 import {
-  communitySections,
+  SECTIONS,
+  linkTarget,
   owner,
-  seatSections,
   type CardGroup,
 } from '../data/portfolio'
 import { inkColor } from '../theme'
 import { orgLogoUrl, skillLogoUrl } from '../data/logos'
-
-/** Every section in reading order: the five seat hands, then the board. */
-const SECTIONS = [...seatSections, ...communitySections]
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i
 const PHONE = /^\+?[\d\s().-]{7,}$/
@@ -29,13 +26,25 @@ function isTagList(group: CardGroup): boolean {
   return group.bullets.every((b) => b.length <= 32 && !b.endsWith('.') && !hrefFor(b))
 }
 
+/** A trailing date range, e.g. "(Aug 2026–Present)", split off so it can be set apart. */
+const DATED = /^(.*\S)\s+(\([^()]*\d{4}[^()]*\))$/
+
 /** A job's or school's heading, led by its logo when there is one. */
 function GroupHeading({ as: Tag, heading }: { as: 'h3' | 'h4'; heading: string }) {
   const logo = orgLogoUrl(heading)
+  const [, title = heading, dates] = DATED.exec(heading) ?? []
   return (
     <Tag className="pt-group__heading">
       {logo && <img className="pt-org-logo" src={logo} alt="" />}
-      {heading}
+      <span className="pt-group__name">
+        {title}
+        {dates && (
+          <>
+            {' '}
+            <span className="pt-group__dates">{dates}</span>
+          </>
+        )}
+      </span>
     </Tag>
   )
 }
@@ -115,9 +124,9 @@ export function PortfolioSections({ level, idPrefix, showPhoto, untabbable }: Po
               <ul className="pt-actions">
                 {s.actions.map((a) => (
                   <li key={a.href}>
-                    <a href={a.href} target="_blank" rel="noopener noreferrer" tabIndex={tabIndex}>
+                    <a href={a.href} {...linkTarget(a.href)} tabIndex={tabIndex}>
                       {a.label}
-                      <NewTab />
+                      {linkTarget(a.href).target && <NewTab />}
                     </a>
                   </li>
                 ))}

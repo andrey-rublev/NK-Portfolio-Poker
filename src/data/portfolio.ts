@@ -8,6 +8,10 @@ export interface CardAction {
   href: string
 }
 
+/** Web links open in a new tab; mailto: and tel: hand over to another app. */
+export const linkTarget = (href: string): { target?: string; rel?: string } =>
+  /^(mailto|tel):/.test(href) ? {} : { target: '_blank', rel: 'noopener noreferrer' }
+
 /** A titled cluster of bullets within a card (e.g. one job, one project). */
 export interface CardGroup {
   heading?: string
@@ -111,6 +115,9 @@ export const communitySections: PortfolioCardData[] = pickSections([
   'hobbies',
   'contact',
 ])
+
+/** Every section in reading order: the five seat hands, then the board. */
+export const SECTIONS: PortfolioCardData[] = [...seatSections, ...communitySections]
 
 /**
  * The hidden card the casino's slot machines pay out once every empty one has
